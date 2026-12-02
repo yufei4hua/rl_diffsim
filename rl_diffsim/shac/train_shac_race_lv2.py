@@ -621,18 +621,14 @@ def main(
         train_shac(args, model_path, jax_device, wandb_enabled)
 
     if n_eval > 0:  # use "--n_eval <N>" to perform N evaluation episodes
-        fig, rmse_pos, episode_rewards, episode_lengths = evaluate_shac(
+        fig, success_count, episode_rewards, avg_lap_time = evaluate_shac(
             args, n_eval, model_path, render, plot
         )
         if wandb_enabled and train:
-            logs = {
-                "eval/mean_rewards": np.mean(episode_rewards),
-                "eval/mean_steps": np.mean(episode_lengths),
-            }
+            logs = {"eval/mean_rewards": np.mean(episode_rewards), "eval/avg_lap_time_s": avg_lap_time}
             if fig is not None:
                 logs["eval/eval_plot"] = wandb.Image(fig)
-            if rmse_pos is not None:
-                logs["eval/pos_rmse_mm"] = rmse_pos
+            logs["eval/success_count"] = success_count
             wandb.log(logs)
             wandb.finish()
 

@@ -637,18 +637,14 @@ def main(
         train_ppo(args, model_path, jax_device, wandb_enabled)
 
     if n_eval > 0:  # use "--n_eval <N>" to perform N evaluation episodes
-        fig, success_count, episode_rewards, episode_lengths = evaluate_ppo(
+        fig, success_count, episode_rewards, avg_lap_time = evaluate_ppo(
             args, n_eval, model_path, render, plot
         )
         if wandb_enabled and train:
-            logs = {
-                "eval/mean_rewards": np.mean(episode_rewards),
-                "eval/mean_steps": np.mean(episode_lengths),
-            }
+            logs = {"eval/mean_rewards": np.mean(episode_rewards), "eval/avg_lap_time_s": avg_lap_time}
             if fig is not None:
                 logs["eval/eval_plot"] = wandb.Image(fig)
-            if success_count is not None:
-                logs["eval/success_count"] = success_count
+            logs["eval/success_count"] = success_count
             wandb.log(logs)
             wandb.finish()
 

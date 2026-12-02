@@ -149,6 +149,7 @@ def make_jitted_envs(num_envs: int, jax_device: str, args: Args, reset_rotor: bo
         pos_min=jp.array(args.pos_min),
         pos_max=jp.array(args.pos_max),
         goal_pmin=jp.array(args.goal_pmin),
+        reward_dist_coef=6.0,
         goal_pmax=jp.array(args.goal_pmax),
         ang_vel_min=jp.array(args.ang_vel_min),
         ang_vel_max=jp.array(args.ang_vel_max),

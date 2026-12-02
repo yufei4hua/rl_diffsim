@@ -67,6 +67,7 @@ class ReachPosEnv(DroneEnv):
         ang_vel_max: Array = jp.zeros(3),
         vel_min: float = -1.0,
         vel_max: float = 1.0,
+        reward_dist_coef: float = 2.0,
     ) -> "ReachPosEnv":
         """Create a jittable drone environment without render support.
 
@@ -91,6 +92,7 @@ class ReachPosEnv(DroneEnv):
             ang_vel_max: Maximum initial angular velocity for randomization.
             vel_min: Minimum velocity for randomization on reset.
             vel_max: Maximum velocity for randomization on reset.
+            reward_dist_coef: Decay rate of the distance reward exp(-coef * distance).
 
         Returns:
             An instance of ReachPosEnv with jittable functions and data.
@@ -244,7 +246,7 @@ class ReachPosEnv(DroneEnv):
         def _reward(terminated: Array, pos: Array, goal: Array) -> Array:
             # distance to next trajectory point
             norm_distance = jp.linalg.norm(pos - goal, axis=-1)
-            reward = jp.exp(-6.0 * norm_distance)
+            reward = jp.exp(-reward_dist_coef * norm_distance)
             reward = jp.where(terminated, -1.0, reward)
             return reward
 

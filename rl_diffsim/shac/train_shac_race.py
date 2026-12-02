@@ -105,11 +105,13 @@ class Args:
         args = Args(**kwargs)
         batch_size = int(args.num_envs * args.num_steps)
         num_iterations = args.total_timesteps // batch_size
+        assert batch_size % args.num_minibatches == 0, "batch_size must be divisible by num_minibatches"
         act_coefs = (args.act_coefs[0],) * 2 + (0.0, args.act_coefs[3])
         d_act_coefs = (args.d_act_coefs[0],) * 2 + (0.0, args.d_act_coefs[3])
         return replace(
             args,
             batch_size=batch_size,
+            minibatch_size=batch_size // args.num_minibatches,
             num_iterations=num_iterations,
             act_coefs=act_coefs,
             d_act_coefs=d_act_coefs,
@@ -318,17 +320,16 @@ def update_value(args: Args, agent: Agent, data: RolloutData, key: Array) -> flo
         def process_data(x: Array) -> Array:
             x = x.reshape((-1,) + x.shape[2:])
             x = jax.random.permutation(subkey, x)
-            x = jp.reshape(x, (args.num_minibatches, -1) + x.shape[1:])
+            x = jp.reshape(x, (args.num_minibatches, args.minibatch_size) + x.shape[1:])
             return x
 
-        minibatches = jax.tree_util.tree_map(process_data, data)
+        minibatches = jax.tree_util.tree_map(process_data, (data.observations, data.returns, data.values))
 
         # minibatch: scan minibatches
         def update_minibatch(carry: Agent, minibatch: int) -> Agent:
             agent = carry
-            v_loss, g_critic = value_grad_fn(
-                agent.critic_states.params, minibatch.observations, minibatch.returns, minibatch.values
-            )
+            observations, returns, values = minibatch
+            v_loss, g_critic = value_grad_fn(agent.critic_states.params, observations, returns, values)
             return agent.replace(critic_states=agent.critic_states.apply_gradients(grads=g_critic)), v_loss
 
         agent, v_loss = jax.lax.scan(update_minibatch, agent, minibatches)

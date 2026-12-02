@@ -45,7 +45,9 @@ def test_autoreset_truncation(envs: FlattenJaxObservation):
     env = AutoReset.create(envs)
     env, _ = env.reset(env, seed=0)
     num_steps = 2 * EPISODE_STEPS + 1
-    _, (next_obs, final_obs, terminated, truncated, steps) = jax.jit(rollout, static_argnums=1)(env, num_steps)
+    _, (next_obs, final_obs, terminated, truncated, steps) = jax.jit(rollout, static_argnums=1)(
+        env, num_steps
+    )
     next_obs, final_obs, terminated, truncated, steps = map(
         np.asarray, (next_obs, final_obs, terminated, truncated, steps)
     )
@@ -96,3 +98,49 @@ def test_autoreset_cuts_gradient_into_new_episode(envs: FlattenJaxObservation):
     grad_final = jax.grad(last_step)(action, "final_obs")
     np.testing.assert_array_equal(grad_next, 0.0)
     assert np.all(np.any(np.asarray(grad_final) != 0.0, axis=-1))
+
+
+def random_returns_data(num_steps: int, num_envs: int) -> dict[str, np.ndarray]:
+    """Random rewards and values with one terminated and one truncated episode end."""
+    rng = np.random.default_rng(0)
+    terminations = np.zeros((num_steps, num_envs), dtype=bool)
+    truncations = np.zeros((num_steps, num_envs), dtype=bool)
+    terminations[2, 0] = True
+    truncations[3, 1] = True
+    return {
+        "rewards": rng.normal(size=(num_steps, num_envs)).astype(np.float32),
+        "values": rng.normal(size=(num_steps, num_envs)).astype(np.float32),
+        "next_values": rng.normal(size=(num_steps, num_envs)).astype(np.float32),
+        "terminations": terminations,
+        "dones": terminations | truncations,
+    }
+
+
+def test_ppo_gae_matches_reference():
+    """GAE equals the (gamma * lambda)-discounted sum of TD errors within each episode."""
+    from rl_diffsim.ppo.train_ppo_figure8 import Args, RolloutData, compute_gae
+
+    num_steps, num_envs = 6, 3
+    args = Args.create(num_envs=num_envs, num_steps=num_steps)
+    d = random_returns_data(num_steps, num_envs)
+    zeros = np.zeros((num_steps, num_envs), dtype=np.float32)
+    data = RolloutData(
+        observations=zeros,
+        actions=zeros,
+        logprobs=zeros,
+        sum_rewards=zeros,
+        advantages=zeros,
+        returns=zeros,
+        **d,
+    )
+    advantages = np.asarray(compute_gae(args, data).advantages)
+
+    delta = d["rewards"] + args.gamma * (1.0 - d["terminations"]) * d["next_values"] - d["values"]
+    expected = np.zeros_like(delta)
+    for i in range(num_envs):
+        for t in range(num_steps):
+            for k in range(t, num_steps):
+                expected[t, i] += (args.gamma * args.gae_lambda) ** (k - t) * delta[k, i]
+                if d["dones"][k, i]:
+                    break
+    np.testing.assert_allclose(advantages, expected, rtol=1e-5, atol=1e-5)

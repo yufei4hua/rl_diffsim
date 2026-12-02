@@ -19,7 +19,13 @@ from ml_collections import ConfigDict
 import wandb
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.race_utils import load_config
-from rl_diffsim.envs.wrappers import ActionPenalty, FlattenJaxObservation, NormalizeActions, ZeroYaw
+from rl_diffsim.envs.wrappers import (
+    ActionPenalty,
+    AutoReset,
+    FlattenJaxObservation,
+    NormalizeActions,
+    ZeroYaw,
+)
 from rl_diffsim.envs.wrappers_race import RaceWrapper, RecordRaceData
 from rl_diffsim.ppo.ppo_agent import Agent
 
@@ -178,7 +184,9 @@ class RolloutData:
     logprobs: Array
     rewards: Array
     dones: Array
+    terminations: Array
     values: Array
+    next_values: Array
     sum_rewards: Array
     advantages: Array
     returns: Array
@@ -188,74 +196,65 @@ class RolloutData:
 # region Rollout
 @functools.partial(jax.jit, static_argnames=("args",))
 def collect_rollout(
-    envs: struct.PyTreeNode,
-    args: Args,
-    agent: Agent,
-    next_obs: Array,
-    next_done: Array,
-    sum_rewards: Array,
-    key: Array,
-) -> tuple[struct.PyTreeNode, RolloutData, Array, Array, Array, Array]:
-    """Collect a rollout of length args.num_steps. Returns data dict and next obs/done/key."""
+    envs: struct.PyTreeNode, args: Args, agent: Agent, next_obs: Array, sum_rewards: Array, key: Array
+) -> tuple[struct.PyTreeNode, RolloutData, Array, Array, Array]:
+    """Collect a rollout of length args.num_steps. Returns data dict and next obs/key."""
 
     # loop over args.num_steps
     def step_once(carry: tuple, _) -> tuple[tuple, tuple]:
-        env, key, sum_rewards, obs, dones = carry
+        env, key, sum_rewards, obs = carry
         # 1. get action from policy
         (action, logprob, entropy), key = agent.get_action_sample(agent.actor_states.params, obs, key)
         value = agent.get_value(agent.critic_states.params, obs)
 
         # 2. step environment
         env, (next_obs, reward, terminations, truncations, info) = env.step(env, action)
-        gates_passed = env.unwrapped.race_data.target_gate[:, 0]
+        next_value = agent.get_value(agent.critic_states.params, info["final_obs"])
+        gates_passed = info["target_gate"][:, 0]
+        dones = terminations | truncations
         sum_rewards = sum_rewards + reward
         next_sum_rewards = jp.where(dones, 0.0, sum_rewards)
-        next_dones = terminations | truncations
 
-        return (env, key, next_sum_rewards, next_obs, next_dones), RolloutData(
+        return (env, key, next_sum_rewards, next_obs), RolloutData(
             observations=obs,
             actions=action,
             logprobs=logprob,
             rewards=reward,
             dones=dones,
+            terminations=terminations,
             values=value,
+            next_values=next_value,
             sum_rewards=sum_rewards,
             advantages=jp.zeros_like(reward),
             returns=jp.zeros_like(reward),
             gates_passed=gates_passed,
         )
 
-    (envs, key, sum_rewards, next_obs, next_done), rollout_data = jax.lax.scan(
-        step_once, (envs, key, sum_rewards, next_obs, next_done), length=args.num_steps
+    (envs, key, sum_rewards, next_obs), rollout_data = jax.lax.scan(
+        step_once, (envs, key, sum_rewards, next_obs), length=args.num_steps
     )
 
-    return envs, rollout_data, next_obs, next_done, sum_rewards, key
+    return envs, rollout_data, next_obs, sum_rewards, key
 
 
 # region GAE
 @functools.partial(jax.jit, static_argnames=("args",))
-def compute_gae(
-    args: Args, agent: Agent, next_obs: Array, next_done: Array, data: RolloutData
-) -> RolloutData:
+def compute_gae(args: Args, data: RolloutData) -> RolloutData:
     """Compute GAE advantages and returns."""
-    last_value = agent.get_value(agent.critic_states.params, next_obs)
 
-    advantages = jp.zeros((args.num_envs,))
-    dones = jp.concatenate([data.dones, next_done[None, :]], axis=0)
-    values = jp.concatenate([data.values, last_value[None, :]], axis=0)
-
-    def compute_gae_once(carry: Array, inp: tuple[Array, Array, Array, Array]) -> tuple[Array, Array]:
+    def compute_gae_once(carry: Array, inp: tuple[Array, ...]) -> tuple[Array, Array]:
         """Compute one step of GAE in scan."""
         advantages = carry
-        nextdone, nextvalues, curvalues, reward = inp
-        nextnonterminal = 1.0 - nextdone
-
-        delta = reward + args.gamma * nextvalues * nextnonterminal - curvalues
-        advantages = delta + args.gamma * args.gae_lambda * nextnonterminal * advantages
+        reward, termination, done, value, next_value = inp
+        delta = reward + args.gamma * (1.0 - termination) * next_value - value
+        advantages = delta + args.gamma * args.gae_lambda * (1.0 - done) * advantages
         return advantages, advantages
 
     _, advantages = jax.lax.scan(
-        compute_gae_once, advantages, (dones[1:], values[1:], values[:-1], data.rewards), reverse=True
+        compute_gae_once,
+        jp.zeros((args.num_envs,)),
+        (data.rewards, data.terminations, data.dones, data.values, data.next_values),
+        reverse=True,
     )
     data = data.replace(advantages=advantages, returns=advantages + data.values)
     return data
@@ -392,6 +391,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         check_contacts=False,
         end_on_gate_bypass=False,
     )
+    envs = AutoReset.create(envs)
 
     # setup annealing learning rate
     train_steps = args.num_iterations * args.update_epochs * args.num_minibatches
@@ -423,16 +423,15 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     start_warmup_time = time.time()
     envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
     for _ in range(2):
-        _, data, next_obs, next_done, _, _ = collect_rollout(
+        _, data, _, _, _ = collect_rollout(
             envs=envs,
             args=args,
             agent=agent,
             next_obs=next_obs,
-            next_done=jp.zeros(args.num_envs, dtype=bool),
             sum_rewards=jp.zeros((args.num_envs,)),
             key=key,
         )
-        data = compute_gae(args, agent, next_obs, next_done, data)
+        data = compute_gae(args, data)
         (_, _), (pg_loss, v_loss, entropy_loss, approx_kl, explained_var) = update_policy(
             args, agent, data, key
         )
@@ -442,26 +441,19 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     # start the game
     train_start_time = time.time()
     # envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
-    next_done = jp.zeros(args.num_envs, dtype=bool)
     sum_rewards = jp.zeros((args.num_envs,))
 
     # Define single iteration function for scan
     def train_iteration(carry: tuple, _) -> tuple[tuple, tuple]:
-        envs, agent, key, next_obs, next_done, sum_rewards = carry
+        envs, agent, key, next_obs, sum_rewards = carry
 
         # 1. collect rollouts
-        envs, data, next_obs, next_done, sum_rewards, key = collect_rollout(
-            envs=envs,
-            args=args,
-            agent=agent,
-            next_obs=next_obs,
-            next_done=next_done,
-            sum_rewards=sum_rewards,
-            key=key,
+        envs, data, next_obs, sum_rewards, key = collect_rollout(
+            envs=envs, args=args, agent=agent, next_obs=next_obs, sum_rewards=sum_rewards, key=key
         )
 
         # 2. compute GAE
-        data = compute_gae(args, agent, next_obs, next_done, data)
+        data = compute_gae(args, data)
 
         # 3. update policy
         (agent, key), (pg_loss, v_loss, entropy_loss, approx_kl, explained_var) = update_policy(
@@ -469,7 +461,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         )
 
         # Return carry and metrics for logging
-        return (envs, agent, key, next_obs, next_done, sum_rewards), (
+        return (envs, agent, key, next_obs, sum_rewards), (
             data,
             pg_loss,
             v_loss,
@@ -480,10 +472,10 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
     # Run training loop using scan
     (
-        (envs, agent, key, next_obs, next_done, sum_rewards),
+        (envs, agent, key, next_obs, sum_rewards),
         (all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var),
     ) = jax.lax.scan(
-        train_iteration, (envs, agent, key, next_obs, next_done, sum_rewards), jp.arange(args.num_iterations)
+        train_iteration, (envs, agent, key, next_obs, sum_rewards), jp.arange(args.num_iterations)
     )
 
     next_obs.block_until_ready()

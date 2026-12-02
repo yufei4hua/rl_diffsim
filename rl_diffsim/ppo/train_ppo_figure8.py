@@ -77,8 +77,6 @@ class Args:
     """coefficient of the value function"""
     max_grad_norm: float = 1.5
     """the maximum norm for the gradient clipping"""
-    target_kl: float = None
-    """the target KL divergence threshold"""
     hidden_size: int = 24
     """the hidden size of actor and critic networks"""
 
@@ -261,6 +259,8 @@ def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> fl
         val_mb: Array,
     ) -> tuple[Array, tuple[Array, Array, Array, Array]]:
         # ppo policy loss
+        if args.norm_adv:
+            adv_mb = (adv_mb - jp.mean(adv_mb)) / (jp.std(adv_mb) + 1e-8)
         logp, entropy = agent.get_action_logprob(actor_params, obs_mb, acts_mb)
         ratio = jp.exp(logp - old_logprobs_mb)
         pg_loss1 = -adv_mb * ratio
@@ -268,12 +268,15 @@ def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> fl
         pg_loss = jp.mean(jp.maximum(pg_loss1, pg_loss2))
         entropy_loss = -jp.mean(entropy)
 
-        # ppo value loss (clip by default)
+        # ppo value loss
         value = agent.get_value(critic_params, obs_mb).reshape(-1)
         v_unclipped = (value - ret_mb) ** 2
-        v_clipped = val_mb + jp.clip(value - val_mb, -args.clip_coef, args.clip_coef)
-        v_clipped_loss = (v_clipped - ret_mb) ** 2
-        v_loss = 0.5 * jp.mean(jp.maximum(v_unclipped, v_clipped_loss))
+        if args.clip_vloss:
+            v_clipped = val_mb + jp.clip(value - val_mb, -args.clip_coef, args.clip_coef)
+            v_clipped_loss = (v_clipped - ret_mb) ** 2
+            v_loss = 0.5 * jp.mean(jp.maximum(v_unclipped, v_clipped_loss))
+        else:
+            v_loss = 0.5 * jp.mean(v_unclipped)
 
         loss = pg_loss + args.ent_coef * entropy_loss + args.vf_coef * v_loss
         approx_kl = jp.mean((ratio - 1.0) - (logp - old_logprobs_mb))
@@ -369,6 +372,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         hidden_size=args.hidden_size,
         actor_lr=actor_lr,
         critic_lr=critic_lr,
+        max_grad_norm=args.max_grad_norm,
     )
     print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
 

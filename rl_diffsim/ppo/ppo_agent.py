@@ -75,6 +75,7 @@ class Agent(struct.PyTreeNode):
         actor_lr: float | optax.Schedule = 3e-4,
         critic_lr: float | optax.Schedule = 1e-3,
         init_logstd: Array = jp.array([-1.0, -1.0, -1.0, -1.0], dtype=jp.float32),
+        max_grad_norm: float | None = None,
     ) -> dict:
         """Initialize the PPO agent's actor and critic networks."""
         actor = ActorNet(hidden_size=hidden_size, act_dim=act_dim)
@@ -87,6 +88,9 @@ class Agent(struct.PyTreeNode):
         critic_params = critic.init(k2, dummy_obs)
         actor_tx = optax.adamw(learning_rate=actor_lr, eps=1e-5)
         critic_tx = optax.adamw(learning_rate=critic_lr, eps=1e-5)
+        if max_grad_norm is not None:
+            actor_tx = optax.chain(optax.clip_by_global_norm(max_grad_norm), actor_tx)
+            critic_tx = optax.chain(optax.clip_by_global_norm(max_grad_norm), critic_tx)
         actor_states = train_state.TrainState.create(apply_fn=actor.apply, params=actor_params, tx=actor_tx)
         critic_states = train_state.TrainState.create(
             apply_fn=critic.apply, params=critic_params, tx=critic_tx

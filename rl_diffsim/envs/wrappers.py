@@ -75,6 +75,48 @@ class Wrapper(struct.PyTreeNode):
         return self.base.close(**kwargs)
 
 
+# region AutoReset
+@struct.dataclass
+class AutoReset(Wrapper):
+    """Same-step autoreset for training. Must be the outermost wrapper.
+
+    Finished envs are reset within the same step through the whole wrapper chain. The returned obs is
+    the reset obs, while `info["final_obs"]` holds the obs reached by the transition (equal to the
+    returned obs where not done). No gradient flows from a new episode back into the previous one.
+    """
+
+    base: struct.PyTreeNode = struct.field(pytree_node=True)
+
+    step: Callable = struct.field(pytree_node=False)
+    reset: Callable = struct.field(pytree_node=False)
+
+    @classmethod
+    def create(cls, base: struct.PyTreeNode) -> "AutoReset":
+        """Create an AutoReset around `base`."""
+
+        def _reset(
+            env: "AutoReset",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
+        ) -> tuple["AutoReset", tuple[Any, Any]]:
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+            return env.replace(base=base_env), (obs, info)
+
+        def _step(env: "AutoReset", action: Array) -> tuple["AutoReset", tuple[Any, ...]]:
+            base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, action)
+            done = terminated | truncated
+            base_env, (reset_obs, _) = base_env.reset(base_env, mask=done)
+            next_obs = jax.tree.map(
+                lambda r, o: jp.where(done.reshape((-1,) + (1,) * (o.ndim - 1)), r, o), reset_obs, obs
+            )
+            info = {**info, "final_obs": obs}
+            return env.replace(base=base_env), (next_obs, reward, terminated, truncated, info)
+
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+
+
 # region ActionTransform
 @struct.dataclass
 class ActionTransform(Wrapper):
@@ -130,9 +172,13 @@ class ActionTransform(Wrapper):
             return env, (obs, reward, terminated, truncated, info)
 
         def _reset(
-            env: "ActionTransform", *, seed: int | None = None, options: dict | None = None
+            env: "ActionTransform",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["ActionTransform", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -207,9 +253,13 @@ class NormalizeActions(Wrapper):
             k2 = jp.where(is_monotonic, k2, k2_fixed)
 
         def _reset(
-            env: "NormalizeActions", *, seed: int | None = None, options: dict | None = None
+            env: "NormalizeActions",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["NormalizeActions", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -246,9 +296,9 @@ class ZeroYaw(Wrapper):
         """
 
         def _reset(
-            env: "ZeroYaw", *, seed: int | None = None, options: dict | None = None
+            env: "ZeroYaw", *, seed: int | None = None, options: dict | None = None, mask: Array | None = None
         ) -> tuple["ZeroYaw", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -285,9 +335,13 @@ class AngleReward(Wrapper):
         """
 
         def _reset(
-            env: "AngleReward", *, seed: int | None = None, options: dict | None = None
+            env: "AngleReward",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["AngleReward", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -344,9 +398,13 @@ class AngleRewardV2(Wrapper):
         """
 
         def reset(
-            env: AngleRewardV2, *, seed: int | None = None, options: dict | None = None
+            env: AngleRewardV2,
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple[AngleRewardV2, tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -403,42 +461,36 @@ class ActionNoise(Wrapper):
         Returns:
             ActionNoise: A configured wrapper with jitted step/reset.
         """
-        rng_key = jax.random.PRNGKey(seed) if seed is not None else 0
+        rng_key = jax.random.PRNGKey(seed if seed is not None else 0)
         action_bias = jp.zeros(base.action_space.shape)
 
+        def _sample_bias(key: Array, action_bias: Array, mask: Array | None) -> Array:
+            new_bias = jax.random.uniform(key, shape=action_bias.shape, minval=-bias_range, maxval=bias_range)
+            if mask is not None:
+                new_bias = jp.where(mask[..., None], new_bias, action_bias)
+            return new_bias
+
         def _reset(
-            env: "ActionNoise", *, seed: int | None = None, options: dict | None = None
+            env: "ActionNoise",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["ActionNoise", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
-            rng_key = jax.random.PRNGKey(seed) if seed is not None else 0
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+            rng_key = jax.random.PRNGKey(seed) if seed is not None else env.rng_key
             rng_key, subkey = jax.random.split(rng_key)
-            action_bias, _ = _sample_noise(subkey, env.action_bias, bias_range, noise_std, None)
+            action_bias = _sample_bias(subkey, env.action_bias, mask)
             env = env.replace(base=base_env, rng_key=rng_key, action_bias=action_bias)
             return env, (obs, info)
 
         def _step(env: "ActionNoise", actions: Array) -> tuple["ActionNoise", tuple[Any, ...]]:
             rng_key, subkey = jax.random.split(env.rng_key)
-            # 1. sample noise (bias + additive gaussian)
-            action_bias, additive_noise = _sample_noise(
-                subkey, env.action_bias, bias_range, noise_std, env.unwrapped._marked_for_reset
-            )
-            # 2. apply noise and step env
-            actions = actions + jax.lax.stop_gradient(action_bias + additive_noise)
+            additive_noise = jax.random.normal(subkey, shape=env.action_bias.shape) * noise_std
+            actions = actions + jax.lax.stop_gradient(env.action_bias + additive_noise)
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, actions)
-            env = env.replace(base=base_env, rng_key=rng_key, action_bias=action_bias)
+            env = env.replace(base=base_env, rng_key=rng_key)
             return env, (obs, reward, terminated, truncated, info)
-
-        def _sample_noise(
-            key: Array, action_bias: Array, bias_range: Array, noise_std: Array, mask: Array | None
-        ) -> Array:
-            key1, key2 = jax.random.split(key)
-            new_bias = jax.random.uniform(
-                key1, shape=action_bias.shape, minval=-bias_range, maxval=bias_range
-            )
-            new_additive = jax.random.normal(key2, shape=action_bias.shape) * noise_std
-            if mask is not None:  # update action bias upon reset
-                new_bias = jp.where(mask[..., None], new_bias, action_bias)
-            return new_bias, new_additive
 
         return cls(
             base=base, rng_key=rng_key, action_bias=action_bias, step=jax.jit(_step), reset=jax.jit(_reset)
@@ -496,16 +548,24 @@ class ActionPenalty(Wrapper):
         act_coefs = jp.array(act_coefs, dtype=jp.float32)
         d_act_coefs = jp.array(d_act_coefs, dtype=jp.float32)
         # last_actions is part of the observation dict (computed in property)
-        last_actions = jp.zeros((num_envs, num_actions, act_dim), dtype=jp.float32)
+        init_actions = jp.zeros((num_envs, num_actions, act_dim), dtype=jp.float32)
         if init_last_actions is not None:
             init_last_actions = jp.array(init_last_actions, dtype=jp.float32)
-            last_actions = jp.broadcast_to(init_last_actions, last_actions.shape)
+            init_actions = jp.broadcast_to(init_last_actions, init_actions.shape)
 
         def _reset(
-            env: "ActionPenalty", *, seed: int | None = None, options: dict | None = None
+            env: "ActionPenalty",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["ActionPenalty", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
-            env = env.replace(base=base_env, last_actions=jp.zeros_like(env.last_actions))
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+            if mask is None:
+                last_actions = init_actions
+            else:
+                last_actions = jp.where(mask[:, None, None], init_actions, env.last_actions)
+            env = env.replace(base=base_env, last_actions=last_actions)
             obs["last_actions"] = env.last_actions
             return env, (obs, info)
 
@@ -529,7 +589,7 @@ class ActionPenalty(Wrapper):
 
         return cls(
             base=base,
-            last_actions=last_actions,
+            last_actions=init_actions,
             num_actions=num_actions,
             step=jax.jit(_step),
             reset=jax.jit(_reset),
@@ -566,9 +626,13 @@ class PrivilegedCriticObs(Wrapper):
         """Create a PrivilegedCriticObs wrapper."""
 
         def _reset(
-            env: "PrivilegedCriticObs", *, seed: int | None = None, options: dict | None = None
+            env: "PrivilegedCriticObs",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["PrivilegedCriticObs", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
 
             # Add privileged obs: rotor velocities (key sorts last alphabetically)
@@ -614,9 +678,13 @@ class CollectObsStatistics(Wrapper):
         count = jp.zeros((), dtype=jp.float64)
 
         def _reset(
-            env: "CollectObsStatistics", *, seed: int | None = None, options: dict | None = None
+            env: "CollectObsStatistics",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["CollectObsStatistics", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -696,9 +764,13 @@ class NormalizeObs(Wrapper):
         )
 
         def _reset(
-            env: "NormalizeObs", *, seed: int | None = None, options: dict | None = None
+            env: "NormalizeObs",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["NormalizeObs", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             norm_obs = (obs - mean) / scale
             return env, (norm_obs, info)
@@ -770,12 +842,18 @@ class StackObs(Wrapper):
             return prev_obs
 
         def _reset(
-            env: "StackObs", *, seed: int | None = None, options: dict | None = None
+            env: "StackObs",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["StackObs", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             basic = _basic_obs(obs)  # (num_envs, 13)
-            init_prev = jp.broadcast_to(basic[:, None, :], env.prev_obs.shape)
-            env = env.replace(base=base_env, prev_obs=init_prev)
+            prev_obs = jp.broadcast_to(basic[:, None, :], env.prev_obs.shape)
+            if mask is not None:
+                prev_obs = jp.where(mask[:, None, None], prev_obs, env.prev_obs)
+            env = env.replace(base=base_env, prev_obs=prev_obs)
             obs["prev_obs"] = env.prev_obs.reshape(env.num_envs, -1)
             return env, (obs, info)
 
@@ -818,18 +896,14 @@ class StopLargeAngVel(Wrapper):
             StopLargeAngVel: Configured wrapper instance.
         """
 
-        def _replace_unwrapped(
-            node: struct.PyTreeNode, new_unwrapped: struct.PyTreeNode
-        ) -> struct.PyTreeNode:
-            """Recursively replace the unwrapped env in a wrapper chain."""
-            if not hasattr(node, "base"):
-                return new_unwrapped
-            return node.replace(base=_replace_unwrapped(node.base, new_unwrapped))
-
         def _reset(
-            env: "StopLargeAngVel", *, seed: int | None = None, options: dict | None = None
+            env: "StopLargeAngVel",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["StopLargeAngVel", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             env = env.replace(base=base_env)
             return env, (obs, info)
 
@@ -840,11 +914,6 @@ class StopLargeAngVel(Wrapper):
             ang_vel = obs["ang_vel"]  # (num_envs, 3)
             ang_vel_exceeded = jp.any(jp.abs(ang_vel) > ang_vel_threshold, axis=-1)
             terminated = terminated | ang_vel_exceeded
-
-            # Update _marked_for_reset so the base env will reset these envs on next step
-            new_marked = base_env.unwrapped._marked_for_reset | ang_vel_exceeded
-            unwrapped = base_env.unwrapped.replace(_marked_for_reset=new_marked)
-            base_env = _replace_unwrapped(base_env, unwrapped)
 
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
@@ -887,9 +956,13 @@ class QuatToMatrixObs(Wrapper):
         """
 
         def reset(
-            env: QuatToMatrixObs, *, seed: int | None = None, options: dict | None = None
+            env: QuatToMatrixObs,
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple[QuatToMatrixObs, tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             obs["rot_mat"] = R.from_quat(obs.pop("quat")).as_matrix()
             env = env.replace(base=base_env)
             return env, (obs, info)
@@ -938,9 +1011,13 @@ class FlattenJaxObservation(Wrapper):
             return jp.concatenate([jp.reshape(v, (v.shape[0], -1)) for k, v in observations.items()], axis=-1)
 
         def _reset(
-            env: "FlattenJaxObservation", *, seed: int | None = None, options: dict | None = None
+            env: "FlattenJaxObservation",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["FlattenJaxObservation", tuple[Array, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             flat_obs = flatten_obs(obs)
             env = env.replace(base=base_env)
             return env, (flat_obs, info)
@@ -991,9 +1068,13 @@ class ObsNoise(Wrapper):
             return obs + noise
 
         def _reset(
-            env: "ObsNoise", *, seed: int | None = None, options: dict | None = None
+            env: "ObsNoise",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["ObsNoise", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
 
             rng_key = env.rng_key
             if seed is not None:
@@ -1069,9 +1150,15 @@ class RecordData(Wrapper):
             return pos, goal, rpy
 
         def _reset(
-            env: "RecordData", *, seed: int | None = None, options: dict | None = None
+            env: "RecordData",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["RecordData", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+            if mask is not None:
+                return env.replace(base=base_env), (obs, info)
             pos, goal, rpy = _extract_data(base_env)
             env = env.replace(
                 base=base_env,

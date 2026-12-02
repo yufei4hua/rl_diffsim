@@ -439,11 +439,8 @@ class DroneRaceEnv(DroneEnv):
         def _truncated(time: Array, max_episode_time: float) -> Array:
             return time >= max_episode_time
 
-        def _done(terminated: Array, truncated: Array) -> Array:
-            return terminated | truncated
-
-        def _info() -> dict:
-            return {}
+        def _info(race_data: RaceData) -> dict:
+            return {"target_gate": race_data.target_gate}
 
         # region Reset
         def _reset_race_data(
@@ -493,17 +490,22 @@ class DroneRaceEnv(DroneEnv):
             return data, mjx_data, race_data
 
         def _reset(
-            env: DroneRaceEnv, *, seed: int | None = None, options: dict | None = None
+            env: DroneRaceEnv,
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple[DroneRaceEnv, tuple[dict, dict]]:
             data, mjx_data, race_data = env.data, env.mjx_data, env.race_data
             if seed is not None:
                 rng_key = jax.device_put(jax.random.key(seed), jax_device)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
-            data, mjx_data, race_data = _reset_data(data, mjx_data, race_data)
-            _marked_for_reset = env._marked_for_reset.at[...].set(False)
-            return env.replace(
-                data=data, mjx_data=mjx_data, race_data=race_data, _marked_for_reset=_marked_for_reset
-            ), (_obs(data, mjx_data, race_data), {})
+            data, mjx_data, race_data = _reset_data(data, mjx_data, race_data, mask=mask)
+            steps = data.core.steps // (sim.freq // freq)
+            return env.replace(data=data, mjx_data=mjx_data, race_data=race_data, steps=steps), (
+                _obs(data, mjx_data, race_data),
+                _info(race_data),
+            )
 
         # region Step
         def _contacts(data: SimData, mjx_data: Data) -> Array:
@@ -566,7 +568,6 @@ class DroneRaceEnv(DroneEnv):
             env: DroneRaceEnv, action: Array
         ) -> tuple[tuple[SimData, Array], tuple[Array, Array, Array, Array, dict]]:
             data, mjx_data, race_data = env.data, env.mjx_data, env.race_data
-            _marked_for_reset = env._marked_for_reset
             # 1. apply action: only attitude control
             data = _apply_action(data, action)
             # 2. step sim & race data
@@ -575,24 +576,21 @@ class DroneRaceEnv(DroneEnv):
             mocap_pos, mocap_quat = mjx_data.mocap_pos, mjx_data.mocap_quat
             (data, mjx_data), contacts = _contacts(data, mjx_data)
             race_data = _step_race(race_data, drone_pos, mocap_pos, mocap_quat, contacts)
-            # 3. handle autoreset & update mask
-            data, mjx_data, race_data = _reset_data(data, mjx_data, race_data, mask=_marked_for_reset)
+            # 3. check episode end
             sim_time = data.core.steps / data.core.freq
             terminated, truncated = (_terminated(race_data), _truncated(sim_time[..., 0], max_episode_time))
-            _marked_for_reset = _done(terminated, truncated)
             # 4. construct obs & rewards
             steps = data.core.steps // (sim.freq // freq)
-            return env.replace(
-                data=data,
-                mjx_data=mjx_data,
-                race_data=race_data,
-                steps=steps,
-                _marked_for_reset=_marked_for_reset,
-            ), (_obs(data, mjx_data, race_data), _reward(data, race_data), terminated, truncated, _info())
+            return env.replace(data=data, mjx_data=mjx_data, race_data=race_data, steps=steps), (
+                _obs(data, mjx_data, race_data),
+                _reward(data, race_data),
+                terminated,
+                truncated,
+                _info(race_data),
+            )
 
-        # Initialize reset mask and step count
+        # Initialize step count
         steps = jp.zeros((num_envs, 1), dtype=jp.int32, device=jax_device)
-        _marked_for_reset = jp.zeros((num_envs,), dtype=jp.bool_, device=jax_device)
 
         # region Return
         return cls(
@@ -613,7 +611,6 @@ class DroneRaceEnv(DroneEnv):
             mjx_data=sim.mjx_data,
             race_data=race_data,
             steps=steps,
-            _marked_for_reset=_marked_for_reset,
             reset=jax.jit(_reset),
             step=jax.jit(_step),
         )

@@ -284,15 +284,23 @@ class RaceWrapper(Wrapper):
 
         # region Reset & Step
         def _reset(
-            env: "RaceWrapper", *, seed: int | None = None, options: dict | None = None
+            env: "RaceWrapper",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["RaceWrapper", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
             basic_obs = _basic_obs(obs)
             race_obs = _race_obs(obs)
             obs = {**basic_obs, **race_obs}
-            env = env.replace(
-                base=base_env, progress_coef=0.0, last_target_gate=jp.zeros((n_envs, 1), dtype=jp.int32)
-            )
+            if mask is None:
+                progress_coef = 0.0
+                last_target_gate = jp.zeros((n_envs, 1), dtype=jp.int32)
+            else:
+                progress_coef = env.progress_coef
+                last_target_gate = jp.where(mask[:, None], 0, env.last_target_gate)
+            env = env.replace(base=base_env, progress_coef=progress_coef, last_target_gate=last_target_gate)
             return env, (obs, info)
 
         def _step(env: "RaceWrapper", action: Array) -> tuple["RaceWrapper", tuple[Any, ...]]:
@@ -367,9 +375,15 @@ class RecordRaceData(Wrapper):
             return pos, vel, rpy
 
         def _reset(
-            env: "RecordRaceData", *, seed: int | None = None, options: dict | None = None
+            env: "RecordRaceData",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
         ) -> tuple["RecordRaceData", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options)
+            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+            if mask is not None:
+                return env.replace(base=base_env), (obs, info)
             pos, vel, rpy = _extract_data(base_env)
             env = env.replace(
                 base=base_env,

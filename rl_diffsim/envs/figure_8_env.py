@@ -269,15 +269,19 @@ class FigureEightEnv(DroneEnv):
             return obs
 
         def _reset(
-            env: FigureEightEnv, *, seed: int | None = None, options: dict | None = None
-        ) -> tuple[tuple[SimData, Array, Array], tuple[dict[str, Array], dict]]:
+            env: FigureEightEnv,
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
+        ) -> tuple[FigureEightEnv, tuple[dict[str, Array], dict]]:
             data = env.data
             if seed is not None:
                 rng_key = jax.device_put(jax.random.key(seed), jax_device)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
-            data = sim._reset(data, sim.default_data, None)
-            _marked_for_reset = env._marked_for_reset.at[...].set(False)
-            return env.replace(data=data, _marked_for_reset=_marked_for_reset), (_obs(data), {})
+            data = sim._reset(data, sim.default_data, mask)
+            steps = data.core.steps // (sim.freq // freq)
+            return env.replace(data=data, steps=steps), (_obs(data), {})
 
         def _reward(terminated: Array, pos: Array, goal: Array) -> Array:
             # distance to next trajectory point
@@ -294,9 +298,6 @@ class FigureEightEnv(DroneEnv):
 
         def _truncated(time: Array, max_episode_time: float) -> Array:
             return time >= max_episode_time
-
-        def _done(terminated: Array, truncated: Array) -> Array:
-            return terminated | truncated
 
         def _apply_action(data: SimData, action: Array, control: Control) -> SimData:
             low, high = action_space.low, action_space.high
@@ -327,25 +328,23 @@ class FigureEightEnv(DroneEnv):
         def _step(
             env: FigureEightEnv, action: Array
         ) -> tuple[tuple[SimData, Array], tuple[Array, Array, Array, Array, dict]]:
-            data, _marked_for_reset = env.data, env._marked_for_reset
+            data = env.data
             # 1. apply action: only attitude control
             data = _apply_action(data, action)
             # 2. step sim for n_substeps
             data = sim._step(data, n_substeps)
-            # 3. handle autoreset & update mask
-            data = sim._reset(data, sim.default_data, _marked_for_reset)
+            # 3. check episode end
             sim_time = data.core.steps / data.core.freq
             terminated, truncated = (
                 _terminated(data.states.pos),
                 _truncated(sim_time[..., 0], max_episode_time),
             )
-            _marked_for_reset = _done(terminated, truncated)
             # 4. construct obs & rewards
             steps = data.core.steps // (sim.freq // freq)
             pos = data.states.pos[:, 0, :]
             goal = trajectories[jp.arange(trajectories.shape[0])[:, None], steps][:, 0, :]
 
-            return env.replace(data=data, steps=steps, _marked_for_reset=_marked_for_reset), (
+            return env.replace(data=data, steps=steps), (
                 _obs(data),
                 _reward(terminated, pos, goal),
                 terminated,
@@ -353,9 +352,8 @@ class FigureEightEnv(DroneEnv):
                 {},
             )
 
-        # Initialize reset mask and step count
+        # Initialize step count
         steps = jp.zeros((num_envs, 1), dtype=jp.int32, device=jax_device)
-        _marked_for_reset = jp.zeros((num_envs,), dtype=jp.bool_, device=jax_device)
 
         return cls(
             sim=sim,
@@ -375,7 +373,6 @@ class FigureEightEnv(DroneEnv):
             sample_offsets=sample_offsets,
             data=sim.data,
             steps=steps,
-            _marked_for_reset=_marked_for_reset,
             reset=jax.jit(_reset),
             step=jax.jit(_step),
         )

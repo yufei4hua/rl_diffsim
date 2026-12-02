@@ -265,16 +265,19 @@ class RandTrajEnv(DroneEnv):
             return obs
 
         def _reset(
-            env: "RandTrajEnv", *, seed: int | None = None, options: dict | None = None
-        ) -> tuple[tuple[SimData, Array, Array], tuple[dict[str, Array], dict]]:
+            env: "RandTrajEnv",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
+        ) -> tuple["RandTrajEnv", tuple[dict[str, Array], dict]]:
             data = env.data
-            _marked_for_reset = env._marked_for_reset
             if seed is not None:
                 rng_key = jax.device_put(jax.random.key(seed), jax_device)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
-            data = sim._reset(data, sim.default_data, None)
-            _marked_for_reset = env._marked_for_reset.at[...].set(False)
-            return env.replace(data=data, _marked_for_reset=_marked_for_reset), (_obs(data), {})
+            data = sim._reset(data, sim.default_data, mask)
+            steps = data.core.steps // (sim.freq // freq)
+            return env.replace(data=data, steps=steps), (_obs(data), {})
 
         def _reward(terminated: Array, pos: Array, goal_pos: Array, vel: Array, goal_vel: Array) -> Array:
             # distance to next trajectory point
@@ -294,13 +297,10 @@ class RandTrajEnv(DroneEnv):
         def _truncated(time: Array, max_episode_time: float) -> Array:
             return time >= max_episode_time
 
-        def _done(terminated: Array, truncated: Array) -> Array:
-            return terminated | truncated
-
         def _step(
             env: "RandTrajEnv", action: Array
         ) -> tuple[tuple[SimData, Array], tuple[Array, Array, Array, Array, dict]]:
-            data, _marked_for_reset = env.data, env._marked_for_reset
+            data = env.data
             # 1. apply action: only attitude control
             low, high = action_space.low, action_space.high
             action = _sanitize_action(action, low, high)
@@ -309,14 +309,12 @@ class RandTrajEnv(DroneEnv):
             )
             # 2. step sim for n_substeps
             data = sim._step(data, n_substeps)
-            # 3. handle autoreset & update mask
-            data = sim._reset(data, sim.default_data, _marked_for_reset)
+            # 3. check episode end
             sim_time = data.core.steps / data.core.freq
             terminated, truncated = (
                 _terminated(data.states.pos),
                 _truncated(sim_time[..., 0], max_episode_time),
             )
-            _marked_for_reset = _done(terminated, truncated)
             # 4. construct obs & rewards
             steps = data.core.steps // (sim.freq // freq)
             pos = data.states.pos[:, 0, :]
@@ -324,7 +322,7 @@ class RandTrajEnv(DroneEnv):
             goal_pos = trajectories[jp.arange(num_envs), steps[:, 0]]  # (num_envs, 3)
             goal_vel = trajectory_vel[jp.arange(num_envs), steps[:, 0]]  # (num_envs, 3)
 
-            return env.replace(data=data, steps=steps, _marked_for_reset=_marked_for_reset), (
+            return env.replace(data=data, steps=steps), (
                 _obs(data),
                 _reward(terminated, pos, goal_pos, vel, goal_vel),
                 terminated,
@@ -332,9 +330,8 @@ class RandTrajEnv(DroneEnv):
                 {},
             )
 
-        # Initialize reset mask and step count
+        # Initialize step count
         steps = jp.zeros((num_envs, 1), dtype=jp.int32, device=jax_device)
-        _marked_for_reset = jp.zeros((num_envs,), dtype=jp.bool_, device=jax_device)
 
         return cls(
             sim=sim,
@@ -355,7 +352,6 @@ class RandTrajEnv(DroneEnv):
             trajectory_acc=trajectory_acc,
             data=sim.data,
             steps=steps,
-            _marked_for_reset=_marked_for_reset,
             reset=jax.jit(_reset),
             step=jax.jit(_step),
         )

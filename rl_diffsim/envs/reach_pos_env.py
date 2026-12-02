@@ -222,8 +222,12 @@ class ReachPosEnv(DroneEnv):
             return new_goal
 
         def _reset(
-            env: "ReachPosEnv", *, seed: int | None = None, options: dict | None = None
-        ) -> tuple[tuple[SimData, Array, Array], tuple[dict[str, Array], dict]]:
+            env: "ReachPosEnv",
+            *,
+            seed: int | None = None,
+            options: dict | None = None,
+            mask: Array | None = None,
+        ) -> tuple["ReachPosEnv", tuple[dict[str, Array], dict]]:
             data = env.data
             if seed is not None:
                 rng_key = jax.device_put(jax.random.key(seed), jax_device)
@@ -231,14 +235,11 @@ class ReachPosEnv(DroneEnv):
             # 1. re-sample goal position
             rng_key, subkey = jax.random.split(data.core.rng_key)
             data = data.replace(core=data.core.replace(rng_key=rng_key))
-            goal_pos = _sample_goal(subkey, env.goal_pos, None)
+            goal_pos = _sample_goal(subkey, env.goal_pos, mask)
             # 2. reset sim
-            data = sim._reset(data, sim.default_data, None)
-            _marked_for_reset = env._marked_for_reset.at[...].set(False)
-            return env.replace(data=data, _marked_for_reset=_marked_for_reset, goal_pos=goal_pos), (
-                _obs(goal_pos, data),
-                {},
-            )
+            data = sim._reset(data, sim.default_data, mask)
+            steps = data.core.steps // (sim.freq // freq)
+            return env.replace(data=data, steps=steps, goal_pos=goal_pos), (_obs(goal_pos, data), {})
 
         def _reward(terminated: Array, pos: Array, goal: Array) -> Array:
             # distance to next trajectory point
@@ -255,9 +256,6 @@ class ReachPosEnv(DroneEnv):
 
         def _truncated(time: Array, max_episode_time: float) -> Array:
             return time >= max_episode_time
-
-        def _done(terminated: Array, truncated: Array) -> Array:
-            return terminated | truncated
 
         def _apply_action(data: SimData, action: Array, control: Control) -> SimData:
             low, high = action_space.low, action_space.high
@@ -288,34 +286,32 @@ class ReachPosEnv(DroneEnv):
         def _step(
             env: "ReachPosEnv", action: Array
         ) -> tuple[tuple[SimData, Array], tuple[Array, Array, Array, Array, dict]]:
-            data, _marked_for_reset = env.data, env._marked_for_reset
+            data = env.data
             # 1. apply action: only attitude control
             data = _apply_action(data, action)
             # 2. step sim for n_substeps
             data = sim._step(data, n_substeps)
-            # 3. handle autoreset & update mask
-            rng_key, subkey = jax.random.split(data.core.rng_key)
-            data = data.replace(core=data.core.replace(rng_key=rng_key))
-            goal_pos = _sample_goal(subkey, env.goal_pos, _marked_for_reset)
-            data = sim._reset(data, sim.default_data, _marked_for_reset)
+            # 3. check episode end
             sim_time = data.core.steps / data.core.freq
             terminated, truncated = (
                 _terminated(data.states.pos),
                 _truncated(sim_time[..., 0], max_episode_time),
             )
-            _marked_for_reset = _done(terminated, truncated)
             # 4. construct obs & rewards
             steps = data.core.steps // (sim.freq // freq)
             pos = data.states.pos[:, 0, :]
-            goal = goal_pos
+            goal_pos = env.goal_pos
 
-            return env.replace(
-                data=data, steps=steps, _marked_for_reset=_marked_for_reset, goal_pos=goal_pos
-            ), (_obs(goal_pos, data), _reward(terminated, pos, goal), terminated, truncated, {})
+            return env.replace(data=data, steps=steps), (
+                _obs(goal_pos, data),
+                _reward(terminated, pos, goal_pos),
+                terminated,
+                truncated,
+                {},
+            )
 
-        # Initialize reset mask and step count
+        # Initialize step count
         steps = jp.zeros((num_envs, 1), dtype=jp.int32, device=jax_device)
-        _marked_for_reset = jp.zeros((num_envs,), dtype=jp.bool_, device=jax_device)
 
         return cls(
             sim=sim,
@@ -334,7 +330,6 @@ class ReachPosEnv(DroneEnv):
             goal_pos=jp.zeros((sim.n_worlds, 3), dtype=jp.float32, device=jax_device),
             data=sim.data,
             steps=steps,
-            _marked_for_reset=_marked_for_reset,
             reset=jax.jit(_reset),
             step=jax.jit(_step),
         )

@@ -61,7 +61,7 @@ def test_pytree_metadata_flags(EnvClass: struct.PyTreeNode):
         assert meta.get("pytree_node", True) is False, f"{name} should have pytree_node=False"
 
     # PyTree (dynamic state) fields
-    pytree_fields = ["data", "steps", "_marked_for_reset"]
+    pytree_fields = ["data", "steps"]
 
     for name in pytree_fields:
         assert name in fields, f"Field {name} not found on DroneEnv"
@@ -73,7 +73,6 @@ def test_variable_data_exist(env: DroneEnv):
     """Sanity check that dynamic variable data actually exist on instances."""
     assert hasattr(env, "data")
     assert hasattr(env, "steps")
-    assert hasattr(env, "_marked_for_reset")
 
 
 def test_callables_exist(env: DroneEnv):

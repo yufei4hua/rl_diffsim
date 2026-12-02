@@ -1,0 +1,98 @@
+"""Integration tests for masked resets and same-step autoreset."""
+
+import jax
+import jax.numpy as jp
+import numpy as np
+import pytest
+
+from rl_diffsim.envs.figure_8_env import FigureEightEnv
+from rl_diffsim.envs.wrappers import ActionPenalty, AutoReset, FlattenJaxObservation, NormalizeActions
+
+NUM_ENVS = 2
+FREQ = 50
+EPISODE_STEPS = 25
+
+
+def make_envs() -> FlattenJaxObservation:
+    """Small figure-eight wrapper chain with short episodes, without autoreset."""
+    env = FigureEightEnv.create(
+        num_envs=NUM_ENVS, max_episode_time=EPISODE_STEPS / FREQ, freq=FREQ, device="cpu", multi_start=True
+    )
+    env = NormalizeActions.create(env)
+    env = ActionPenalty.create(env, num_actions=1)
+    return FlattenJaxObservation.create(env)
+
+
+@pytest.fixture(scope="module")
+def envs() -> FlattenJaxObservation:
+    """Wrapper chain fixture."""
+    return make_envs()
+
+
+def rollout(env: AutoReset, num_steps: int) -> tuple:
+    """Scan a constant-action rollout and stack obs, final obs, dones and step counters."""
+    action = jp.zeros(env.action_space.shape)
+
+    def step_once(env: AutoReset, _) -> tuple:
+        env, (next_obs, reward, terminated, truncated, info) = env.step(env, action)
+        return env, (next_obs, info["final_obs"], terminated, truncated, env.unwrapped.steps[:, 0])
+
+    return jax.lax.scan(step_once, env, length=num_steps)
+
+
+def test_autoreset_truncation(envs: FlattenJaxObservation):
+    """Episodes end exactly every EPISODE_STEPS steps and the reset happens in the same step."""
+    env = AutoReset.create(envs)
+    env, _ = env.reset(env, seed=0)
+    num_steps = 2 * EPISODE_STEPS + 1
+    _, (next_obs, final_obs, terminated, truncated, steps) = jax.jit(rollout, static_argnums=1)(env, num_steps)
+    next_obs, final_obs, terminated, truncated, steps = map(
+        np.asarray, (next_obs, final_obs, terminated, truncated, steps)
+    )
+
+    expected_done = (np.arange(num_steps) + 1) % EPISODE_STEPS == 0
+    assert not terminated.any()
+    np.testing.assert_array_equal(truncated, np.broadcast_to(expected_done[:, None], truncated.shape))
+
+    done = truncated
+    np.testing.assert_array_equal(next_obs[~done], final_obs[~done])
+    assert np.all(np.any(next_obs[done] != final_obs[done], axis=-1))
+    np.testing.assert_array_equal(steps[done], 0)
+    np.testing.assert_array_equal(steps[~done] % EPISODE_STEPS, (np.nonzero(~done)[0] + 1) % EPISODE_STEPS)
+
+
+def test_masked_reset_only_touches_masked_envs(envs: FlattenJaxObservation):
+    """A masked reset restores the masked env and leaves the others bit-identical."""
+    env, _ = envs.reset(envs, seed=0)
+    action = jp.full(env.action_space.shape, 0.3)
+    for _ in range(3):
+        env, _ = env.step(env, action)
+
+    mask = jp.array([True, False])
+    reset_env, _ = env.reset(env, mask=mask)
+
+    penalty, reset_penalty = env.base, reset_env.base
+    np.testing.assert_array_equal(reset_penalty.last_actions[1], penalty.last_actions[1])
+    np.testing.assert_array_equal(reset_penalty.last_actions[0], 0.0)
+    np.testing.assert_array_equal(reset_env.unwrapped.data.states.pos[1], env.unwrapped.data.states.pos[1])
+    assert int(reset_env.unwrapped.steps[0, 0]) == 0
+    assert int(reset_env.unwrapped.steps[1, 0]) == 3
+
+
+def test_autoreset_cuts_gradient_into_new_episode(envs: FlattenJaxObservation):
+    """At an episode end, the reset obs carries no gradient while the final obs does."""
+    env = AutoReset.create(envs)
+    env, _ = env.reset(env, seed=0)
+    action = jp.zeros(env.action_space.shape)
+    for _ in range(EPISODE_STEPS - 1):
+        env, _ = env.step(env, action)
+
+    def last_step(action: jax.Array, key: str) -> jax.Array:
+        _, (next_obs, _, _, truncated, info) = env.step(env, action)
+        obs = next_obs if key == "next_obs" else info["final_obs"]
+        return jp.sum(jp.where(truncated[:, None], obs, 0.0))
+
+    grad_next = jax.grad(last_step)(action, "next_obs")
+    grad_final = jax.grad(last_step)(action, "final_obs")
+    np.testing.assert_array_equal(grad_next, 0.0)
+    assert np.all(np.any(np.asarray(grad_final) != 0.0, axis=-1))

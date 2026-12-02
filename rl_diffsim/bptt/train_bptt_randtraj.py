@@ -208,7 +208,6 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     # setup training
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
-    sum_rewards_hist = []
 
     setup_start_time = time.time()
     key = jax.random.PRNGKey(args.seed)
@@ -283,6 +282,12 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     print(f"Training for {total_steps} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
+    all_data, p_losses = jax.device_get((all_data, p_losses))
+    ended = all_data.dones.any(axis=-1)
+    sum_rewards_hist = [
+        float(np.mean(sum_reward[done]))
+        for sum_reward, done in zip(all_data.sum_rewards[ended], all_data.dones[ended])
+    ]
     if wandb_enabled:
         # Log aggregated metrics
         for iter_idx in range(args.num_iterations):
@@ -291,18 +296,17 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
 
             # Log episode rewards
             for batch_step, (sum_reward, done) in enumerate(zip(data.sum_rewards, data.dones)):
-                if jp.any(done):
+                if np.any(done):
                     wandb.log(
-                        {"train/reward": jp.mean(sum_reward[done])},
+                        {"train/reward": np.mean(sum_reward[done])},
                         step=global_step + batch_step * args.num_envs,
                     )
-                    sum_rewards_hist.append(float(jp.mean(sum_reward[done])))
 
             # Log training metrics
             wandb.log(
                 {
-                    "losses/p_loss": float(jp.mean(p_losses[iter_idx])),
-                    "losses/entropy": float(jp.mean(data.entropy)),
+                    "losses/p_loss": float(np.mean(p_losses[iter_idx])),
+                    "losses/entropy": float(np.mean(data.entropy)),
                     "charts/SPS": int(global_step / training_time) if training_time > 0 else 0,
                 },
                 step=global_step + args.batch_size,

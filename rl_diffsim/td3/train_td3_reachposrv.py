@@ -534,14 +534,15 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     print(f"Training {args.total_timesteps} steps took {training_time:.2f}s ({sps:.0f} SPS)")
 
     # === Post-training logging ===
+    pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss = jax.device_get(
+        (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss)
+    )
     reward_history = []
 
     # Log pre-exploration episodes
-    for step_idx in range(pre_rollout_data.dones.shape[0]):
-        step_dones = pre_rollout_data.dones[step_idx]
-        if jp.any(step_dones):
-            step_rewards = pre_rollout_data.sum_rewards[step_idx]
-            reward_history.append(float(jp.mean(step_rewards[step_dones])))
+    for step_dones, step_rewards in zip(pre_rollout_data.dones, pre_rollout_data.sum_rewards):
+        if np.any(step_dones):
+            reward_history.append(float(np.mean(step_rewards[step_dones])))
 
     if len(reward_history) > 0:
         print(f"Pre-exploration: {len(reward_history)} episodes, mean reward: {np.mean(reward_history):.2f}")
@@ -549,29 +550,30 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             wandb.log({"train/episode_reward": np.mean(reward_history)}, step=args.learning_starts)
 
     # Log training iterations
-    if wandb_enabled:
-        for iter_idx in range(args.num_iterations):
-            global_step = args.learning_starts + (iter_idx + 1) * args.rollout_batchsize
+    for iter_idx in range(args.num_iterations):
+        global_step = args.learning_starts + (iter_idx + 1) * args.rollout_batchsize
 
-            # Log episode rewards
-            for step_idx in range(args.num_steps):
-                step_dones = all_rollout_data.dones[iter_idx, step_idx]
-                if jp.any(step_dones):
-                    step_rewards = all_rollout_data.sum_rewards[iter_idx, step_idx]
-                    mean_reward = float(jp.mean(step_rewards[step_dones]))
-                    reward_history.append(mean_reward)
+        # Log episode rewards
+        for step_dones, step_rewards in zip(
+            all_rollout_data.dones[iter_idx], all_rollout_data.sum_rewards[iter_idx]
+        ):
+            if np.any(step_dones):
+                mean_reward = float(np.mean(step_rewards[step_dones]))
+                reward_history.append(mean_reward)
+                if wandb_enabled:
                     wandb.log({"train/episode_reward": mean_reward}, step=global_step)
 
-            # Log losses every 10 iterations
-            if iter_idx % 10 == 0:
-                wandb.log(
-                    {
-                        "losses/critic_loss": float(all_critic_loss[iter_idx]),
-                        "losses/actor_loss": float(all_actor_loss[iter_idx]),
-                    },
-                    step=global_step,
-                )
+        # Log losses every 10 iterations
+        if wandb_enabled and iter_idx % 10 == 0:
+            wandb.log(
+                {
+                    "losses/critic_loss": float(all_critic_loss[iter_idx]),
+                    "losses/actor_loss": float(all_actor_loss[iter_idx]),
+                },
+                step=global_step,
+            )
 
+    if wandb_enabled:
         wandb.log({"charts/SPS": sps}, step=args.total_timesteps)
 
     # Save model

@@ -334,7 +334,6 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     # setup training
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
-    sum_rewards_hist = []
 
     setup_start_time = time.time()
     key = jax.random.PRNGKey(args.seed)
@@ -435,6 +434,14 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     print(f"Training for {total_steps} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
+    all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss = jax.device_get(
+        (all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss)
+    )
+    ended = all_data.dones.any(axis=-1)
+    sum_rewards_hist = [
+        float(np.mean(sum_reward[done]))
+        for sum_reward, done in zip(all_data.sum_rewards[ended], all_data.dones[ended])
+    ]
     if wandb_enabled:
         # Log aggregated metrics
         for iter_idx in range(args.num_iterations):
@@ -443,21 +450,20 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
             # Log episode rewards
             for batch_step, (sum_reward, done) in enumerate(zip(data.sum_rewards, data.dones)):
-                if jp.any(done):
+                if np.any(done):
                     wandb.log(
-                        {"train/reward": jp.mean(sum_reward[done])},
+                        {"train/reward": np.mean(sum_reward[done])},
                         step=global_step + batch_step * args.num_envs,
                     )
-                    sum_rewards_hist.append(float(jp.mean(sum_reward[done])))
 
             # Log training metrics
             wandb.log(
                 {
-                    "losses/pg_loss": float(jp.mean(all_pg_loss[iter_idx])),
-                    "losses/v_loss": float(jp.mean(all_v_loss[iter_idx])),
-                    "losses/entropy": float(-jp.mean(all_entropy_loss[iter_idx])),
-                    "losses/approx_kl": float(jp.mean(all_approx_kl[iter_idx])),
-                    "losses/explained_variance": float(jp.mean(all_explained_var[iter_idx])),
+                    "losses/pg_loss": float(np.mean(all_pg_loss[iter_idx])),
+                    "losses/v_loss": float(np.mean(all_v_loss[iter_idx])),
+                    "losses/entropy": float(-np.mean(all_entropy_loss[iter_idx])),
+                    "losses/approx_kl": float(np.mean(all_approx_kl[iter_idx])),
+                    "losses/explained_variance": float(np.mean(all_explained_var[iter_idx])),
                     "charts/SPS": int(global_step / training_time) if training_time > 0 else 0,
                 },
                 step=global_step + args.batch_size,

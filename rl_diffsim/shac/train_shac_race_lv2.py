@@ -354,7 +354,6 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     # setup training
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
-    sum_rewards_hist = []
 
     setup_start_time = time.time()
     key = jax.random.PRNGKey(args.seed)
@@ -464,6 +463,14 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     print(f"Training for {global_step} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
+    all_data, explained_vars, p_losses, v_losses = jax.device_get(
+        (all_data, explained_vars, p_losses, v_losses)
+    )
+    ended = all_data.dones.any(axis=-1)
+    sum_rewards_hist = [
+        float(np.mean(sum_reward[done]))
+        for sum_reward, done in zip(all_data.sum_rewards[ended], all_data.dones[ended])
+    ]
     if wandb_enabled:
         # Log aggregated metrics
         for iter_idx in range(args.num_iterations):
@@ -474,24 +481,23 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
             for batch_step, (sum_reward, done, gates_passed) in enumerate(
                 zip(data.sum_rewards, data.dones, data.gates_passed)
             ):
-                gates_passed = jp.arange(envs.unwrapped.race_data.n_gates + 1)[gates_passed]
-                if jp.any(done):
+                gates_passed = np.arange(envs.unwrapped.race_data.n_gates + 1)[gates_passed]
+                if np.any(done):
                     wandb.log(
                         {
-                            "train/gates_passed": jp.max(gates_passed),
-                            "train/reward": jp.mean(sum_reward[done]),
+                            "train/gates_passed": np.max(gates_passed),
+                            "train/reward": np.mean(sum_reward[done]),
                         },
                         step=global_step + batch_step * args.num_envs,
                     )
-                    sum_rewards_hist.append(float(jp.mean(sum_reward[done])))
 
             # Log training metrics
             wandb.log(
                 {
-                    "losses/p_loss": float(jp.mean(p_losses[iter_idx])),
-                    "losses/v_loss": float(jp.mean(v_losses[iter_idx])),
-                    "losses/entropy": float(jp.mean(data.entropy)),
-                    "losses/explained_variance": float(jp.mean(explained_vars[iter_idx])),
+                    "losses/p_loss": float(np.mean(p_losses[iter_idx])),
+                    "losses/v_loss": float(np.mean(v_losses[iter_idx])),
+                    "losses/entropy": float(np.mean(data.entropy)),
+                    "losses/explained_variance": float(np.mean(explained_vars[iter_idx])),
                     "charts/SPS": int(global_step / training_time) if training_time > 0 else 0,
                 },
                 step=global_step + args.batch_size,

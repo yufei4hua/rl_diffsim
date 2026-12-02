@@ -26,6 +26,7 @@ from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 from rl_diffsim.envs.wrappers import (
     ActionPenalty,
     AngleReward,
+    AutoReset,
     FlattenJaxObservation,
     NormalizeActions,
     NormalizeObs,
@@ -189,6 +190,7 @@ class RolloutData:
     rewards: Array
     next_observations: Array
     dones: Array
+    terminations: Array
     sum_rewards: Array
 
 
@@ -199,7 +201,7 @@ class ReplayBuffer(struct.PyTreeNode):
     actions: Array = struct.field(pytree_node=True)
     rewards: Array = struct.field(pytree_node=True)
     next_observations: Array = struct.field(pytree_node=True)
-    dones: Array = struct.field(pytree_node=True)
+    terminations: Array = struct.field(pytree_node=True)
     ptr: Array = struct.field(pytree_node=True)
     size: Array = struct.field(pytree_node=True)
     capacity: int = struct.field(pytree_node=False)
@@ -222,7 +224,7 @@ class ReplayBuffer(struct.PyTreeNode):
                 actions=buffer.actions.at[indices].set(flat.actions),
                 rewards=buffer.rewards.at[indices].set(flat.rewards),
                 next_observations=buffer.next_observations.at[indices].set(flat.next_observations),
-                dones=buffer.dones.at[indices].set(flat.dones),
+                terminations=buffer.terminations.at[indices].set(flat.terminations),
                 ptr=(buffer.ptr + batch_size) % capacity,
                 size=jp.minimum(buffer.size + batch_size, capacity),
             )
@@ -235,7 +237,8 @@ class ReplayBuffer(struct.PyTreeNode):
                 actions=buffer.actions[indices],
                 rewards=buffer.rewards[indices],
                 next_observations=buffer.next_observations[indices],
-                dones=buffer.dones[indices],
+                terminations=buffer.terminations[indices],
+                dones=jp.zeros((batch_size,), dtype=jp.bool_),  # Placeholder, not used in training
                 sum_rewards=jp.zeros((batch_size,)),  # Placeholder, not used in training
             )
 
@@ -248,7 +251,7 @@ class ReplayBuffer(struct.PyTreeNode):
             actions=jp.zeros((capacity, act_dim), dtype=jp.float32),
             rewards=jp.zeros((capacity,), dtype=jp.float32),
             next_observations=jp.zeros((capacity, obs_dim), dtype=jp.float32),
-            dones=jp.zeros((capacity,), dtype=jp.bool_),
+            terminations=jp.zeros((capacity,), dtype=jp.bool_),
             ptr=jp.array(0, dtype=jp.int32),
             size=jp.array(0, dtype=jp.int32),
             capacity=capacity,
@@ -265,24 +268,23 @@ def collect_rollout(
     args: Args,
     agent: TD3Agent,
     obs: Array,
-    done: Array,
     sum_rewards: Array,
     key: Array,
     buffer: ReplayBuffer,
     random_action: bool,
-) -> tuple[struct.PyTreeNode, ReplayBuffer, Array, Array, Array, Array, RolloutData]:
+) -> tuple[struct.PyTreeNode, ReplayBuffer, Array, Array, Array, RolloutData]:
     """Collect rollout data and add to buffer.
 
     Returns:
-        (envs, buffer, next_obs, next_done, sum_rewards, key, rollout_data)
+        (envs, buffer, next_obs, sum_rewards, key, rollout_data)
         rollout_data: RolloutData with sum_rewards for logging completed episodes
     """
     n_steps = args.num_steps if not random_action else args.learning_starts // args.num_envs
 
     def step_once(
-        carry: tuple[struct.PyTreeNode, Array, Array, Array, Array], _: Any
-    ) -> tuple[tuple[struct.PyTreeNode, Array, Array, Array, Array], RolloutData]:
-        env, key, sum_rewards, obs, done = carry
+        carry: tuple[struct.PyTreeNode, Array, Array, Array], _: Any
+    ) -> tuple[tuple[struct.PyTreeNode, Array, Array, Array], RolloutData]:
+        env, key, sum_rewards, obs = carry
 
         # Action selection
         if random_action:
@@ -296,32 +298,33 @@ def collect_rollout(
             )
 
         # Step environment
-        env, (next_obs, reward, terminated, truncated, _) = env.step(env, action)
-        next_done = terminated | truncated
+        env, (next_obs, reward, terminated, truncated, info) = env.step(env, action)
+        done = terminated | truncated
 
         # Track episode rewards (accumulate, then reset for done envs)
         sum_rewards = sum_rewards + reward
-        next_sum_rewards = jp.where(next_done, 0.0, sum_rewards)
+        next_sum_rewards = jp.where(done, 0.0, sum_rewards)
 
         data = RolloutData(
             observations=obs,
             actions=action,
             rewards=reward,
-            next_observations=next_obs,
-            dones=next_done,
+            next_observations=info["final_obs"],
+            dones=done,
+            terminations=terminated,
             sum_rewards=sum_rewards,  # Store before reset for logging
         )
 
-        return (env, key, next_sum_rewards, next_obs, next_done), data
+        return (env, key, next_sum_rewards, next_obs), data
 
-    (envs, key, sum_rewards, obs, done), rollout_data = lax.scan(
-        step_once, (envs, key, sum_rewards, obs, done), length=n_steps
+    (envs, key, sum_rewards, obs), rollout_data = lax.scan(
+        step_once, (envs, key, sum_rewards, obs), length=n_steps
     )
 
     # Add to buffer
     buffer = buffer.add(buffer, rollout_data)
 
-    return envs, buffer, obs, done, sum_rewards, key, rollout_data
+    return envs, buffer, obs, sum_rewards, key, rollout_data
 
 
 # region update_policy
@@ -357,7 +360,7 @@ def update_policy(
             actions = batches.actions[idx]
             rewards = batches.rewards[idx]
             next_obs = batches.next_observations[idx]
-            dones = batches.dones[idx]
+            terminations = batches.terminations[idx]
 
             # Target policy smoothing
             target_actions, key = agent.get_action_sample(
@@ -367,7 +370,7 @@ def update_policy(
             # Compute target Q
             target_q1 = agent.get_q(agent.target_critic1_params, next_obs, target_actions)
             target_q2 = agent.get_q(agent.target_critic2_params, next_obs, target_actions)
-            target_q = rewards + args.gamma * (1.0 - dones.astype(jp.float32)) * jp.minimum(
+            target_q = rewards + args.gamma * (1.0 - terminations.astype(jp.float32)) * jp.minimum(
                 target_q1, target_q2
             )
 
@@ -444,6 +447,7 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
     # Create environments
     envs = make_jitted_envs(args.num_envs, jax_device, args)
+    envs = AutoReset.create(envs)
 
     # Create agent
     key, init_key = jax.random.split(key)
@@ -469,7 +473,6 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
     # Reset environments
     envs, (obs, _) = envs.reset(envs, seed=args.seed)
-    done = jp.zeros((args.num_envs,), dtype=jp.bool_)
     sum_rewards = jp.zeros((args.num_envs,), dtype=jp.float32)
 
     print(f"Pre-exploration: {args.learning_starts} timesteps")
@@ -477,55 +480,53 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
     @jax.jit
     def train_iteration(carry: tuple, _) -> tuple[tuple, tuple]:
-        envs, agent, buffer, obs, done, sum_rewards, key = carry
+        envs, agent, buffer, obs, sum_rewards, key = carry
         # 1. Collect rollout
-        envs, buffer, obs, done, sum_rewards, key, rollout_data = collect_rollout(
-            envs, args, agent, obs, done, sum_rewards, key, buffer, random_action=False
+        envs, buffer, obs, sum_rewards, key, rollout_data = collect_rollout(
+            envs, args, agent, obs, sum_rewards, key, buffer, random_action=False
         )
 
         # 2. Update policy
         agent, critic_loss, actor_loss, key = update_policy(args, agent, buffer, key)
 
-        return (envs, agent, buffer, obs, done, sum_rewards, key), (rollout_data, critic_loss, actor_loss)
+        return (envs, agent, buffer, obs, sum_rewards, key), (rollout_data, critic_loss, actor_loss)
 
     @jax.jit
     def train_fn(
         envs: struct.PyTreeNode,
         agent: TD3Agent,
         obs: Array,
-        done: Array,
         sum_rewards: Array,
         key: Array,
         buffer: ReplayBuffer,
     ) -> tuple[TD3Agent, tuple[RolloutData, RolloutData, Array, Array]]:
-        envs, buffer, obs, done, sum_rewards, key, pre_rollout_data = collect_rollout(
-            envs, args, agent, obs, done, sum_rewards, key, buffer, random_action=True
+        envs, buffer, obs, sum_rewards, key, pre_rollout_data = collect_rollout(
+            envs, args, agent, obs, sum_rewards, key, buffer, random_action=True
         )
         # Run training loop using scan
         (
-            (envs, agent, buffer, obs, done, sum_rewards, key),
+            (envs, agent, buffer, obs, sum_rewards, key),
             (all_rollout_data, all_critic_loss, all_actor_loss),
         ) = lax.scan(
-            train_iteration, (envs, agent, buffer, obs, done, sum_rewards, key), length=args.num_iterations
+            train_iteration, (envs, agent, buffer, obs, sum_rewards, key), length=args.num_iterations
         )
         return agent, (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss)
 
     # JIT warmup (only what's needed for training)
     print("JIT compiling... ", end="", flush=True)
     warmup_start = time.time()
-    warmup_agent, _ = train_fn(envs, agent, obs, done, sum_rewards, key, buffer)
+    warmup_agent, _ = train_fn(envs, agent, obs, sum_rewards, key, buffer)
     jax.block_until_ready(warmup_agent.actor_states.params["params"]["Dense_0"]["kernel"])
     print(f"done ({time.time() - warmup_start:.2f}s)")
 
     # Training
-    done = jp.zeros((args.num_envs,), dtype=jp.bool_)
     sum_rewards = jp.zeros((args.num_envs,), dtype=jp.float32)
     buffer = buffer.reset(buffer)
 
     train_start = time.time()
     print("Start training TD3...")
     agent, (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss) = train_fn(
-        envs, agent, obs, done, sum_rewards, key, buffer
+        envs, agent, obs, sum_rewards, key, buffer
     )
     jax.block_until_ready(obs)
     training_time = time.time() - train_start

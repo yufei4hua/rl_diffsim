@@ -512,23 +512,19 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         )
         return agent, (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss)
 
-    # JIT warmup (only what's needed for training)
+    # Compile the whole training ahead of time to exclude compilation from the timing
     print("JIT compiling... ", end="", flush=True)
-    warmup_start = time.time()
-    warmup_agent, _ = train_fn(envs, agent, obs, sum_rewards, key, buffer)
-    jax.block_until_ready(warmup_agent.actor_states.params["params"]["Dense_0"]["kernel"])
-    print(f"done ({time.time() - warmup_start:.2f}s)")
+    compile_start = time.time()
+    train_fn = train_fn.lower(envs, agent, obs, sum_rewards, key, buffer).compile()
+    print(f"done ({time.time() - compile_start:.2f}s)")
 
     # Training
-    sum_rewards = jp.zeros((args.num_envs,), dtype=jp.float32)
-    buffer = buffer.reset(buffer)
-
     train_start = time.time()
     print("Start training TD3...")
     agent, (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss) = train_fn(
         envs, agent, obs, sum_rewards, key, buffer
     )
-    jax.block_until_ready(obs)
+    jax.block_until_ready(agent)
     training_time = time.time() - train_start
     sps = args.total_timesteps / training_time
     print(f"Training {args.total_timesteps} steps took {training_time:.2f}s ({sps:.0f} SPS)")

@@ -243,24 +243,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     )
     print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
 
-    # warmup jax compile
-    start_warmup_time = time.time()
     envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
-    for _ in range(2):
-        (_, _, _), (p_loss, (data, _, sum_rewards)) = update_policy(
-            envs=envs,
-            args=args,
-            agent=agent,
-            next_obs=next_obs,
-            sum_rewards=jp.zeros((args.num_envs,)),
-            key=key,
-        )
-    p_loss.block_until_ready()
-    print("JAX warmup took {:.5f} s".format(time.time() - start_warmup_time))
-
-    # start the game
-    train_start_time = time.time()
-    # envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
     sum_rewards = jp.zeros((args.num_envs,))
 
     # Define single iteration function for scan
@@ -276,9 +259,18 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         # Return carry and metrics for logging
         return (envs, agent, key, next_obs, sum_rewards), (p_loss, data)
 
-    # Run training loop using scan
-    (envs, agent, key, next_obs, sum_rewards), (p_losses, all_data) = jax.lax.scan(
-        train_iteration, (envs, agent, key, next_obs, sum_rewards), jp.arange(args.num_iterations)
+    # Compile the whole training loop ahead of time to exclude compilation from the timing
+    def train_fn(carry: tuple) -> tuple:
+        return jax.lax.scan(train_iteration, carry, length=args.num_iterations)
+
+    start_compile_time = time.time()
+    train_fn = jax.jit(train_fn).lower((envs, agent, key, next_obs, sum_rewards)).compile()
+    print("JAX compile took {:.5f} s".format(time.time() - start_compile_time))
+
+    # start the game
+    train_start_time = time.time()
+    (envs, agent, key, next_obs, sum_rewards), (p_losses, all_data) = train_fn(
+        (envs, agent, key, next_obs, sum_rewards)
     )
 
     next_obs.block_until_ready()

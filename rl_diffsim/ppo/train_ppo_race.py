@@ -419,28 +419,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     )
     print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
 
-    # warmup jax compile
-    start_warmup_time = time.time()
     envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
-    for _ in range(2):
-        _, data, _, _, _ = collect_rollout(
-            envs=envs,
-            args=args,
-            agent=agent,
-            next_obs=next_obs,
-            sum_rewards=jp.zeros((args.num_envs,)),
-            key=key,
-        )
-        data = compute_gae(args, data)
-        (_, _), (pg_loss, v_loss, entropy_loss, approx_kl, explained_var) = update_policy(
-            args, agent, data, key
-        )
-    pg_loss.block_until_ready()
-    print("JAX warmup took {:.5f} s".format(time.time() - start_warmup_time))
-
-    # start the game
-    train_start_time = time.time()
-    # envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
     sum_rewards = jp.zeros((args.num_envs,))
 
     # Define single iteration function for scan
@@ -470,13 +449,20 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             explained_var,
         )
 
-    # Run training loop using scan
+    # Compile the whole training loop ahead of time to exclude compilation from the timing
+    def train_fn(carry: tuple) -> tuple:
+        return jax.lax.scan(train_iteration, carry, length=args.num_iterations)
+
+    start_compile_time = time.time()
+    train_fn = jax.jit(train_fn).lower((envs, agent, key, next_obs, sum_rewards)).compile()
+    print("JAX compile took {:.5f} s".format(time.time() - start_compile_time))
+
+    # start the game
+    train_start_time = time.time()
     (
         (envs, agent, key, next_obs, sum_rewards),
         (all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var),
-    ) = jax.lax.scan(
-        train_iteration, (envs, agent, key, next_obs, sum_rewards), jp.arange(args.num_iterations)
-    )
+    ) = train_fn((envs, agent, key, next_obs, sum_rewards))
 
     next_obs.block_until_ready()
     training_time = time.time() - train_start_time

@@ -200,15 +200,14 @@ class FigureEightEnv(DroneEnv):
                 _reset_randomization, pmin=-0.1, pmax=0.1, vmin=-0.5, vmax=0.5
             )
 
+        sim.reset_pipeline += (reset_randomization, reset_rotor_randomization)
         if reset_velocity:
 
             def _reset_velocity(data: SimData, mask: Array, ref_vel: Array) -> SimData:
                 data = data.replace(states=leaf_replace(data.states, mask, vel=ref_vel))
                 return data
 
-            reset_velocity_fn = functools.partial(_reset_velocity, ref_vel=trajectory_vel[:, 0:1, :])
-
-        sim.reset_pipeline += (reset_randomization, reset_rotor_randomization, reset_velocity_fn)
+            sim.reset_pipeline += (functools.partial(_reset_velocity, ref_vel=trajectory_vel[:, 0:1, :]),)
         sim.build_reset_fn()
 
         # Prepare immutable constants

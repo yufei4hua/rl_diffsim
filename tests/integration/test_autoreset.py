@@ -151,7 +151,7 @@ def test_shac_td_lambda_matches_reference():
     from rl_diffsim.shac.train_shac_race import Args, RolloutData, compute_td_lambda
 
     num_steps, num_envs = 6, 3
-    args = Args.create(num_envs=num_envs, num_steps=num_steps)
+    args = Args.create(num_envs=num_envs, num_steps=num_steps, num_minibatches=1)
     d = random_returns_data(num_steps, num_envs)
     zeros = np.zeros((num_steps, num_envs), dtype=np.float32)
     data = RolloutData(

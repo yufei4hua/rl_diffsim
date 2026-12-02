@@ -49,6 +49,14 @@ TRAIN_CONFIGS = [
         "eval_fn": "evaluate_ppo",
         "min_reward": 900.0,
     },
+    {
+        "id": "shac_race",
+        "module": "rl_diffsim.shac.train_shac_race",
+        "train_fn": "train_shac",
+        "eval_fn": "evaluate_shac",
+        "min_reward": 600.0,
+        "race": True,
+    },
 ]
 
 
@@ -68,8 +76,8 @@ def test_training_and_rewards(cfg: dict, tmp_path: Path):
 
     assert model_path.exists(), "Model file was not saved."
 
-    fig, rmse_pos, episode_rewards, episode_lengths = eval_fn(
-        args=args, n_eval=1, model_path=model_path, render=False
+    fig, metric, episode_rewards, last = eval_fn(
+        args=args, n_eval=1, model_path=model_path, render=False, plot=False
     )
 
     last_reward = float(np.mean(episode_rewards))
@@ -78,6 +86,12 @@ def test_training_and_rewards(cfg: dict, tmp_path: Path):
         f"Expected final eval reward > {cfg['min_reward']}, but got {last_reward:.2f}"
     )
 
+    if cfg.get("race", False):
+        success_count = metric
+        assert success_count == 1, "Expected the evaluation lap to be finished."
+        return
+
+    rmse_pos, episode_lengths = metric, last
     assert episode_lengths[-1] > 0
     if rmse_pos is not None:
         rmse_pos_val = float(rmse_pos)

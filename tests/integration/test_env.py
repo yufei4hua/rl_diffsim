@@ -1,5 +1,6 @@
 """Integration tests for environment structure and basic functionality."""
 
+from pathlib import Path
 from typing import Generator
 
 import flax.struct as struct
@@ -9,17 +10,21 @@ import pytest
 from crazyflow.sim.physics import Physics
 
 from rl_diffsim.envs.drone_env import DroneEnv
+from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
+from rl_diffsim.envs.race_utils import load_config
 from rl_diffsim.envs.rand_traj_env import RandTrajEnv
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 
-available_envs = [DroneEnv, FigureEightEnv, ReachPosEnv, RandTrajEnv]
+available_envs = [DroneEnv, FigureEightEnv, ReachPosEnv, RandTrajEnv, DroneRaceEnv]
+RACE_CONFIG = Path(__file__).parents[2] / "scripts/config_race.toml"
 
 
 @pytest.fixture(params=available_envs)
 def env(request: pytest.FixtureRequest) -> Generator[struct.PyTreeNode, None, None]:
     """Small env fixture for structural tests."""
     env_class = request.param
+    kwargs = {"track": load_config(RACE_CONFIG).env.track} if env_class is DroneRaceEnv else {}
     env = env_class.create(
         num_envs=2,
         max_episode_time=2.0,
@@ -27,6 +32,7 @@ def env(request: pytest.FixtureRequest) -> Generator[struct.PyTreeNode, None, No
         drone_model="cf21B_500",
         freq=500,
         device="cpu",
+        **kwargs,
     )
     yield env
 

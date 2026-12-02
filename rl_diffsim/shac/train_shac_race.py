@@ -19,7 +19,13 @@ from ml_collections import ConfigDict
 import wandb
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.race_utils import load_config
-from rl_diffsim.envs.wrappers import ActionPenalty, FlattenJaxObservation, NormalizeActions, ZeroYaw
+from rl_diffsim.envs.wrappers import (
+    ActionPenalty,
+    AutoReset,
+    FlattenJaxObservation,
+    NormalizeActions,
+    ZeroYaw,
+)
 from rl_diffsim.envs.wrappers_race import RaceWrapper, RecordRaceData
 from rl_diffsim.shac.shac_agent import Agent
 
@@ -167,7 +173,9 @@ class RolloutData:
     actions: Array
     rewards: Array
     dones: Array
+    terminations: Array
     values: Array
+    next_values: Array
     sum_rewards: Array
     entropy: Array
     returns: Array
@@ -178,13 +186,7 @@ class RolloutData:
 # region Policy Update
 @functools.partial(jax.jit, static_argnames=("args",))
 def update_policy(
-    envs: struct.PyTreeNode,
-    args: Args,
-    agent: Agent,
-    next_obs: Array,
-    next_done: Array,
-    sum_rewards: Array,
-    key: Array,
+    envs: struct.PyTreeNode, args: Args, agent: Agent, next_obs: Array, sum_rewards: Array, key: Array
 ) -> float:
     """SHAC policy updates."""
 
@@ -193,36 +195,39 @@ def update_policy(
         actor_params: dict,
         critic_params: dict,
         next_obs: Array,
-        next_done: Array,
         sum_rewards: Array,
         key: Array,
     ) -> tuple[RolloutData, Array, Array, Array, Array]:
-        """Collect a rollout of length args.num_steps. Returns data dict and next obs/done/key."""
+        """Collect a rollout of length args.num_steps. Returns data dict and next obs/key."""
         discounts = jp.ones((args.num_envs,))
 
         # loop over args.num_steps
         def step_once(carry: tuple, _) -> tuple[tuple, tuple]:
-            env, key, sum_rewards, discounts, obs, dones = carry
+            env, key, sum_rewards, discounts, obs = carry
             # 1. get action from policy
             (action, logprob, entropy), key = agent.get_action_sample(actor_params, obs, key)
             value = agent.get_value(critic_params, obs)
 
             # 2. step environment & compute stepwise loss
             env, (next_obs, reward, terminations, truncations, info) = env.step(env, action)
+            next_value = agent.get_value(critic_params, info["final_obs"])
 
-            gates_passed = env.unwrapped.race_data.target_gate[:, 0]
+            gates_passed = info["target_gate"][:, 0]
+            dones = terminations | truncations
             sum_rewards = sum_rewards + reward
             next_sum_rewards = jp.where(dones, 0.0, sum_rewards)
-            loss = -discounts * jp.where(dones, value, reward)
+            bootstrap = jp.where(dones, args.gamma * (1.0 - terminations) * next_value, 0.0)
+            loss = -discounts * (reward + bootstrap)
             next_discounts = jp.where(dones, 1.0, discounts * args.gamma)
-            next_dones = terminations | truncations
 
-            return (env, key, next_sum_rewards, next_discounts, next_obs, next_dones), RolloutData(
+            return (env, key, next_sum_rewards, next_discounts, next_obs), RolloutData(
                 observations=obs,
                 actions=action,
                 rewards=reward,
                 dones=dones,
+                terminations=terminations,
                 values=value,
+                next_values=next_value,
                 sum_rewards=sum_rewards,
                 entropy=jp.mean(entropy),
                 returns=jp.zeros_like(reward),
@@ -230,67 +235,58 @@ def update_policy(
                 gates_passed=gates_passed,
             )
 
-        (envs, key, sum_rewards, next_discounts, next_obs, next_done), rollout_data = jax.lax.scan(
-            step_once, (envs, key, sum_rewards, discounts, next_obs, next_done), length=args.num_steps
+        (envs, key, sum_rewards, next_discounts, next_obs), rollout_data = jax.lax.scan(
+            step_once, (envs, key, sum_rewards, discounts, next_obs), length=args.num_steps
         )
 
-        return envs, rollout_data, next_discounts, next_obs, next_done, sum_rewards, key
+        return envs, rollout_data, next_discounts, next_obs, sum_rewards, key
 
     def policy_loss_fn(
         envs: struct.PyTreeNode,
         actor_params: dict,
         critic_params: dict,
         next_obs: Array,
-        next_done: Array,
         sum_rewards: Array,
         key: Array,
     ) -> tuple[Array, tuple[Array, Array, Array, Array]]:
         # shac policy loss
-        envs, data, next_discounts, next_obs, next_done, sum_rewards, key = collect_rollout(
-            envs, actor_params, critic_params, next_obs, next_done, sum_rewards, key
+        envs, data, next_discounts, next_obs, sum_rewards, key = collect_rollout(
+            envs, actor_params, critic_params, next_obs, sum_rewards, key
         )
-        # compute loss as in SHAC paper Eq(5)
-        last_value = agent.get_value(critic_params, next_obs)  # (args.num_envs, )
+        # compute loss as in SHAC paper Eq(5), episodes ended in the last step are already bootstrapped
+        last_value = jp.where(data.dones[-1], 0.0, data.next_values[-1])  # (args.num_envs, )
         losses = jp.sum(data.losses) - jp.sum(next_discounts * last_value)  # terminal value loss
-        return losses / (args.num_envs * args.num_steps), (envs, data, next_obs, next_done, sum_rewards, key)
+        return losses / (args.num_envs * args.num_steps), (envs, data, next_obs, sum_rewards, key)
 
     policy_grad_fn = jax.value_and_grad(policy_loss_fn, argnums=(1,), has_aux=True)
-    (p_loss, (envs, data, next_obs, next_done, sum_rewards, key)), (g_actor,) = policy_grad_fn(
-        envs, agent.actor_states.params, agent.critic_states.params, next_obs, next_done, sum_rewards, key
+    (p_loss, (envs, data, next_obs, sum_rewards, key)), (g_actor,) = policy_grad_fn(
+        envs, agent.actor_states.params, agent.critic_states.params, next_obs, sum_rewards, key
     )
 
     agent = agent.replace(actor_states=agent.actor_states.apply_gradients(grads=g_actor))
-    return (envs, agent, key), (p_loss, (data, next_obs, next_done, sum_rewards))
+    return (envs, agent, key), (p_loss, (data, next_obs, sum_rewards))
 
 
 # region TD-λ
 @functools.partial(jax.jit, static_argnames=("args",))
-def compute_td_lambda(
-    args: Args, agent: Agent, next_obs: Array, next_done: Array, data: RolloutData
-) -> RolloutData:
+def compute_td_lambda(args: Args, data: RolloutData) -> RolloutData:
     """Compute TD-λ returns."""
-    last_value = agent.get_value(agent.critic_states.params, next_obs)
 
-    returns = last_value.reshape(args.num_envs)
-    dones = jp.concatenate([data.dones, next_done[None, :]], axis=0)
-    values = jp.concatenate([data.values, last_value[None, :]], axis=0)
-
-    def compute_td_lambda_once(carry: Array, inp: tuple[Array, Array, Array, Array]) -> tuple[Array, Array]:
+    def compute_td_lambda_once(carry: Array, inp: tuple[Array, ...]) -> tuple[Array, Array]:
         """Compute one step of TD(lambda) in scan."""
         returns = carry
-        nextdone, nextvalues, reward = inp
-        nextnonterminal = 1.0 - nextdone
-
-        returns = (
-            reward
-            + args.gamma
-            * ((1.0 - args.gae_lambda) * nextvalues + args.gae_lambda * returns)
-            * nextnonterminal
+        reward, termination, done, next_value = inp
+        returns = jp.where(done, next_value, returns)
+        returns = reward + args.gamma * (1.0 - termination) * (
+            (1.0 - args.gae_lambda) * next_value + args.gae_lambda * returns
         )
         return returns, returns
 
     _, returns = jax.lax.scan(
-        compute_td_lambda_once, returns, (dones[1:], values[1:], data.rewards), reverse=True
+        compute_td_lambda_once,
+        data.next_values[-1],
+        (data.rewards, data.terminations, data.dones, data.next_values),
+        reverse=True,
     )
     data = data.replace(returns=returns)
     return data
@@ -391,6 +387,7 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         check_contacts=False,
         end_on_gate_bypass=False,
     )
+    envs = AutoReset.create(envs)
 
     # setup annealing learning rate
     if args.anneal_actor_lr:
@@ -424,51 +421,41 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     start_warmup_time = time.time()
     envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
     # for _ in range(1):
-    #     (_, _, _), (p_loss, (data, _, next_done, sum_rewards)) = update_policy(
+    #     (_, _, _), (p_loss, (data, _, sum_rewards)) = update_policy(
     #         envs=envs,
     #         args=args,
     #         agent=agent,
     #         next_obs=next_obs,
-    #         next_done=jp.zeros(args.num_envs, dtype=bool),
     #         sum_rewards=jp.zeros((args.num_envs,)),
     #         key=key,
     #     )
-    #     data = compute_td_lambda(args, agent, next_obs, next_done, data)
+    #     data = compute_td_lambda(args, data)
     #     (_, _), (v_loss, explained_var) = update_value(args, agent, data, key)
     # v_loss.block_until_ready()
     print("JAX warmup took {:.5f} s".format(time.time() - start_warmup_time))
 
     def training_step(carry: tuple, _) -> tuple[tuple, tuple]:
         """Single training iteration using scan."""
-        envs, agent, key, next_obs, next_done, sum_rewards = carry
+        envs, agent, key, next_obs, sum_rewards = carry
         # 1. rollout and policy update
-        (envs, agent, key), (p_loss, (data, next_obs, next_done, sum_rewards)) = update_policy(
-            envs=envs,
-            args=args,
-            agent=agent,
-            next_obs=next_obs,
-            next_done=next_done,
-            sum_rewards=sum_rewards,
-            key=key,
+        (envs, agent, key), (p_loss, (data, next_obs, sum_rewards)) = update_policy(
+            envs=envs, args=args, agent=agent, next_obs=next_obs, sum_rewards=sum_rewards, key=key
         )
         # 2. compute TD-λ
-        data = compute_td_lambda(args, agent, next_obs, next_done, data)
+        data = compute_td_lambda(args, data)
         # 3. value update
         (agent, key), (v_loss, explained_var) = update_value(args, agent, data, key)
 
-        return (envs, agent, key, next_obs, next_done, sum_rewards), (p_loss, v_loss, explained_var, data)
+        return (envs, agent, key, next_obs, sum_rewards), (p_loss, v_loss, explained_var, data)
 
     # start the game
     train_start_time = time.time()
     global_step = 0
-    next_done = jp.zeros(args.num_envs, dtype=bool)
     sum_rewards = jp.zeros((args.num_envs,))
     # envs, (next_obs, _) = envs.reset(envs, seed=args.seed) # already done in warmup
 
-    ((envs, agent, key, next_obs, next_done, sum_rewards), (p_losses, v_losses, explained_vars, all_data)) = (
-        jax.lax.scan(
-            training_step, (envs, agent, key, next_obs, next_done, sum_rewards), length=args.num_iterations
-        )
+    ((envs, agent, key, next_obs, sum_rewards), (p_losses, v_losses, explained_vars, all_data)) = (
+        jax.lax.scan(training_step, (envs, agent, key, next_obs, sum_rewards), length=args.num_iterations)
     )
 
     next_obs.block_until_ready()

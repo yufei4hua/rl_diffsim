@@ -144,3 +144,38 @@ def test_ppo_gae_matches_reference():
                 if d["dones"][k, i]:
                     break
     np.testing.assert_allclose(advantages, expected, rtol=1e-5, atol=1e-5)
+
+
+def test_shac_td_lambda_matches_reference():
+    """TD-lambda returns equal the lambda-weighted average of n-step returns within each episode."""
+    from rl_diffsim.shac.train_shac_race import Args, RolloutData, compute_td_lambda
+
+    num_steps, num_envs = 6, 3
+    args = Args.create(num_envs=num_envs, num_steps=num_steps)
+    d = random_returns_data(num_steps, num_envs)
+    zeros = np.zeros((num_steps, num_envs), dtype=np.float32)
+    data = RolloutData(
+        observations=zeros,
+        actions=zeros,
+        sum_rewards=zeros,
+        entropy=zeros,
+        returns=zeros,
+        losses=zeros,
+        gates_passed=zeros,
+        **d,
+    )
+    returns = np.asarray(compute_td_lambda(args, data).returns)
+
+    gamma, lam = args.gamma, args.gae_lambda
+    expected = np.zeros((num_steps, num_envs))
+    for i in range(num_envs):
+        for t in range(num_steps):
+            end = next((k for k in range(t, num_steps) if d["dones"][k, i]), num_steps - 1)
+            n_max = end - t + 1
+            for n in range(1, n_max + 1):
+                k = t + n - 1
+                g = sum(gamma**j * d["rewards"][t + j, i] for j in range(n))
+                g += gamma**n * (1.0 - d["terminations"][k, i]) * d["next_values"][k, i]
+                weight = lam ** (n - 1) * ((1.0 - lam) if n < n_max else 1.0)
+                expected[t, i] += weight * g
+    np.testing.assert_allclose(returns, expected, rtol=1e-5, atol=1e-5)

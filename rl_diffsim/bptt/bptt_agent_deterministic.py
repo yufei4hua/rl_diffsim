@@ -49,12 +49,15 @@ class Agent(struct.PyTreeNode):
         hidden_size: int = 64,
         num_layers: int = 2,
         actor_lr: float | optax.Schedule = 3e-4,
+        max_grad_norm: float | None = None,
     ) -> "Agent":
         """Initialize the SHAC agent's actor and critic networks."""
         actor = ActorNet(hidden_size=hidden_size, act_dim=act_dim, num_layers=num_layers)
         dummy_obs = jp.zeros((1, obs_dim), dtype=jp.float32)
         actor_params = actor.init(key, dummy_obs)
         actor_tx = optax.adamw(learning_rate=actor_lr, eps=1e-5)
+        if max_grad_norm is not None:
+            actor_tx = optax.chain(optax.clip_by_global_norm(max_grad_norm), actor_tx)
         actor_states = train_state.TrainState.create(apply_fn=actor.apply, params=actor_params, tx=actor_tx)
 
         # Build jittable actor and critic inference functions

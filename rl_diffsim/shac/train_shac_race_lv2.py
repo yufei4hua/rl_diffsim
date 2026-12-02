@@ -61,6 +61,8 @@ class Args:
     """Toggle learning rate annealing for value networks"""
     actor_lr: float = 1e-2
     """the learning rate of the actor optimizer"""
+    max_grad_norm: float | None = 1.0
+    """the maximum global norm of the actor gradient (None disables clipping)"""
     critic_lr: float = 8e-4
     """the learning rate of the critic optimizer"""
     gamma: float = 0.96
@@ -266,7 +268,7 @@ def update_policy(
     )
 
     agent = agent.replace(actor_states=agent.actor_states.apply_gradients(grads=g_actor))
-    return (envs, agent, key), (p_loss, (data, next_obs, sum_rewards))
+    return (envs, agent, key), (p_loss, optax.global_norm(g_actor), (data, next_obs, sum_rewards))
 
 
 # region TD-λ
@@ -413,6 +415,7 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         act_dim=envs.single_action_space.shape[0],
         hidden_size=args.hidden_size,
         actor_lr=actor_lr,
+        max_grad_norm=args.max_grad_norm,
         critic_lr=critic_lr,
     )
     print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
@@ -424,7 +427,7 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         """Single training iteration using scan."""
         envs, agent, key, next_obs, sum_rewards = carry
         # 1. rollout and policy update
-        (envs, agent, key), (p_loss, (data, next_obs, sum_rewards)) = update_policy(
+        (envs, agent, key), (p_loss, grad_norm, (data, next_obs, sum_rewards)) = update_policy(
             envs=envs, args=args, agent=agent, next_obs=next_obs, sum_rewards=sum_rewards, key=key
         )
         # 2. compute TD-λ
@@ -432,7 +435,7 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         # 3. value update
         (agent, key), (v_loss, explained_var) = update_value(args, agent, data, key)
 
-        return (envs, agent, key, next_obs, sum_rewards), (p_loss, v_loss, explained_var, data)
+        return (envs, agent, key, next_obs, sum_rewards), (p_loss, grad_norm, v_loss, explained_var, data)
 
     # Compile the whole training loop ahead of time to exclude compilation from the timing
     def train_fn(carry: tuple) -> tuple:
@@ -444,9 +447,10 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
 
     # start the game
     train_start_time = time.time()
-    ((envs, agent, key, next_obs, sum_rewards), (p_losses, v_losses, explained_vars, all_data)) = train_fn(
-        (envs, agent, key, next_obs, sum_rewards)
-    )
+    (
+        (envs, agent, key, next_obs, sum_rewards),
+        (p_losses, grad_norms, v_losses, explained_vars, all_data),
+    ) = train_fn((envs, agent, key, next_obs, sum_rewards))
 
     next_obs.block_until_ready()
     training_time = time.time() - train_start_time
@@ -454,9 +458,10 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     print(f"Training for {global_step} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
-    all_data, explained_vars, p_losses, v_losses = jax.device_get(
-        (all_data, explained_vars, p_losses, v_losses)
+    all_data, explained_vars, grad_norms, p_losses, v_losses = jax.device_get(
+        (all_data, explained_vars, grad_norms, p_losses, v_losses)
     )
+    print(f"Actor grad norm: mean {np.mean(grad_norms):.3g}, max {np.max(grad_norms):.3g}")
     ended = all_data.dones.any(axis=-1)
     sum_rewards_hist = [
         float(np.mean(sum_reward[done]))
@@ -486,6 +491,7 @@ def train_shac(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
             wandb.log(
                 {
                     "losses/p_loss": float(np.mean(p_losses[iter_idx])),
+                    "losses/actor_grad_norm": float(grad_norms[iter_idx]),
                     "losses/v_loss": float(np.mean(v_losses[iter_idx])),
                     "losses/entropy": float(np.mean(data.entropy)),
                     "losses/explained_variance": float(np.mean(explained_vars[iter_idx])),

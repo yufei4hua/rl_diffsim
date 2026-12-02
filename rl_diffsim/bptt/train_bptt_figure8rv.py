@@ -55,6 +55,8 @@ class Args:
     """Toggle learning rate annealing for policy networks"""
     actor_lr: float = 3e-2
     """the learning rate of the actor optimizer"""
+    max_grad_norm: float | None = None
+    """the maximum global norm of the actor gradient (None disables clipping)"""
     gamma: float = 1.0
     """the discount factor gamma"""
     num_layers: int = 2
@@ -200,7 +202,7 @@ def update_policy(
     )
 
     agent = agent.replace(actor_states=agent.actor_states.apply_gradients(grads=g_actor))
-    return (envs, agent, key), (p_loss, (data, next_obs, sum_rewards))
+    return (envs, agent, key), (p_loss, optax.global_norm(g_actor), (data, next_obs, sum_rewards))
 
 
 # region Train
@@ -240,6 +242,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         hidden_size=args.hidden_size,
         num_layers=args.num_layers,
         actor_lr=actor_lr,
+        max_grad_norm=args.max_grad_norm,
     )
     print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
 
@@ -252,12 +255,12 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         # jax.debug.print("Iter {}", iteration)
 
         # 1. rollout and policy update
-        (envs, agent, key), (p_loss, (data, next_obs, sum_rewards)) = update_policy(
+        (envs, agent, key), (p_loss, grad_norm, (data, next_obs, sum_rewards)) = update_policy(
             envs=envs, args=args, agent=agent, next_obs=next_obs, sum_rewards=sum_rewards, key=key
         )
 
         # Return carry and metrics for logging
-        return (envs, agent, key, next_obs, sum_rewards), (p_loss, data)
+        return (envs, agent, key, next_obs, sum_rewards), (p_loss, grad_norm, data)
 
     # Compile the whole training loop ahead of time to exclude compilation from the timing
     def train_fn(carry: tuple) -> tuple:
@@ -269,7 +272,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
 
     # start the game
     train_start_time = time.time()
-    (envs, agent, key, next_obs, sum_rewards), (p_losses, all_data) = train_fn(
+    (envs, agent, key, next_obs, sum_rewards), (p_losses, grad_norms, all_data) = train_fn(
         (envs, agent, key, next_obs, sum_rewards)
     )
 
@@ -279,7 +282,8 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     print(f"Training for {total_steps} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
-    all_data, p_losses = jax.device_get((all_data, p_losses))
+    all_data, grad_norms, p_losses = jax.device_get((all_data, grad_norms, p_losses))
+    print(f"Actor grad norm: mean {np.mean(grad_norms):.3g}, max {np.max(grad_norms):.3g}")
     ended = all_data.dones.any(axis=-1)
     sum_rewards_hist = [
         float(np.mean(sum_reward[done]))
@@ -303,6 +307,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
             wandb.log(
                 {
                     "losses/p_loss": float(np.mean(p_losses[iter_idx])),
+                    "losses/actor_grad_norm": float(grad_norms[iter_idx]),
                     "losses/entropy": float(np.mean(data.entropy)),
                     "charts/SPS": int(global_step / training_time) if training_time > 0 else 0,
                 },

@@ -438,9 +438,11 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             args, agent, data, key
         )
 
+        # Stack only the fields used for logging, full rollouts grow with total_timesteps
+        log_data = {"sum_rewards": data.sum_rewards, "dones": data.dones, "gates_passed": data.gates_passed}
         # Return carry and metrics for logging
         return (envs, agent, key, next_obs, sum_rewards), (
-            data,
+            log_data,
             pg_loss,
             v_loss,
             entropy_loss,
@@ -472,10 +474,10 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss = jax.device_get(
         (all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss)
     )
-    ended = all_data.dones.any(axis=-1)
+    ended = all_data["dones"].any(axis=-1)
     sum_rewards_hist = [
         float(np.mean(sum_reward[done]))
-        for sum_reward, done in zip(all_data.sum_rewards[ended], all_data.dones[ended])
+        for sum_reward, done in zip(all_data["sum_rewards"][ended], all_data["dones"][ended])
     ]
     if wandb_enabled:
         # Log aggregated metrics
@@ -485,7 +487,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
             # Log episode rewards
             for batch_step, (sum_reward, done, gates_passed) in enumerate(
-                zip(data.sum_rewards, data.dones, data.gates_passed)
+                zip(data["sum_rewards"], data["dones"], data["gates_passed"])
             ):
                 gates_passed = np.arange(envs.unwrapped.race_data.n_gates + 1)[gates_passed]
                 if np.any(done):

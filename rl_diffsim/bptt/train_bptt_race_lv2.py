@@ -315,7 +315,14 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
         )
 
         # Return carry and metrics for logging
-        return (envs, agent, key, next_obs, sum_rewards), (p_loss, grad_norm, data)
+        # Stack only the fields used for logging, full rollouts grow with total_timesteps
+        log_data = {
+            "sum_rewards": data.sum_rewards,
+            "dones": data.dones,
+            "entropy": data.entropy,
+            "gates_passed": data.gates_passed,
+        }
+        return (envs, agent, key, next_obs, sum_rewards), (p_loss, grad_norm, log_data)
 
     # Compile the whole training loop ahead of time to exclude compilation from the timing
     def train_fn(carry: tuple) -> tuple:
@@ -339,10 +346,10 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     # Post-training logging
     all_data, grad_norms, p_losses = jax.device_get((all_data, grad_norms, p_losses))
     print(f"Actor grad norm: mean {np.mean(grad_norms):.3g}, max {np.max(grad_norms):.3g}")
-    ended = all_data.dones.any(axis=-1)
+    ended = all_data["dones"].any(axis=-1)
     sum_rewards_hist = [
         float(np.mean(sum_reward[done]))
-        for sum_reward, done in zip(all_data.sum_rewards[ended], all_data.dones[ended])
+        for sum_reward, done in zip(all_data["sum_rewards"][ended], all_data["dones"][ended])
     ]
     if wandb_enabled:
         # Log aggregated metrics
@@ -352,7 +359,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
 
             # Log episode rewards
             for batch_step, (sum_reward, done, gates_passed) in enumerate(
-                zip(data.sum_rewards, data.dones, data.gates_passed)
+                zip(data["sum_rewards"], data["dones"], data["gates_passed"])
             ):
                 gates_passed = np.arange(envs.unwrapped.race_data.n_gates + 1)[gates_passed]
                 if np.any(done):
@@ -369,7 +376,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
                 {
                     "losses/p_loss": float(np.mean(p_losses[iter_idx])),
                     "losses/actor_grad_norm": float(grad_norms[iter_idx]),
-                    "losses/entropy": float(np.mean(data.entropy)),
+                    "losses/entropy": float(np.mean(data["entropy"])),
                     "charts/SPS": int(global_step / training_time) if training_time > 0 else 0,
                 },
                 step=global_step + args.batch_size,

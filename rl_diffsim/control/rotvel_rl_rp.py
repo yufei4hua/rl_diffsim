@@ -26,6 +26,7 @@ from crazyflow.sim.visualize import draw_line, draw_points
 from drone_controllers.mellinger.params import ForceTorqueParams
 from drone_models.core import load_params
 
+from rl_diffsim.checkpoint import load_checkpoint, scale_actions
 from rl_diffsim.control.controller import Controller
 
 # from rl_diffsim.bptt.bptt_agent import Agent
@@ -89,16 +90,17 @@ class RotvelRL(Controller):
         self.algo_name = "td3"
         self.exp_name = "rprv"
         model_path = Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_model.ckpt"
-        with open(model_path, "rb") as f:
-            import pickle
-
-            params = pickle.load(f)
-            hidden_size = params["actor"]["params"]["Dense_0"]["kernel"].shape[1]
-            num_layers = len(params["actor"]["params"].keys()) - 1
-            if "actor_logstd" in params["actor"]["params"].keys():
-                num_layers -= 1
-            obs_dim = params["actor"]["params"]["Dense_0"]["kernel"].shape[0]
-            act_dim = params["actor"]["params"][f"Dense_{num_layers}"]["kernel"].shape[1]
+        params = load_checkpoint(model_path)
+        # Older checkpoints carry no args or env description: infer from param shapes and use defaults
+        train_args, env_desc = params.get("args", {}), params.get("env", {})
+        hidden_size = params["actor"]["params"]["Dense_0"]["kernel"].shape[1]
+        num_layers = len(params["actor"]["params"].keys()) - 1
+        if "actor_logstd" in params["actor"]["params"].keys():
+            num_layers -= 1
+        obs_dim = params["actor"]["params"]["Dense_0"]["kernel"].shape[0]
+        act_dim = params["actor"]["params"][f"Dense_{num_layers}"]["kernel"].shape[1]
+        self.action_coefs = env_desc.get("action_coefs")
+        self.obs_layout = env_desc.get("obs_layout")
         agent = Agent.create(
             key=jax.random.PRNGKey(0),
             obs_dim=obs_dim,
@@ -107,7 +109,7 @@ class RotvelRL(Controller):
             num_layers=num_layers,
         )
         self.agent = agent.replace(actor_states=agent.actor_states.replace(params=params["actor"]))
-        self.num_last_actions = 4
+        self.num_last_actions = train_args.get("num_last_actions", 4)
         init_action = np.full(act_dim, 0.0, dtype=np.float32)
         self.last_actions = np.broadcast_to(init_action[None, :], (self.num_last_actions, act_dim)).copy()
 
@@ -172,9 +174,15 @@ class RotvelRL(Controller):
         obs_rl["vel"] = obs_rl["vel"] - goal_vel  # (3,)
         obs_rl["rot_mat"] = R.from_quat(obs_rl.pop("quat")).as_matrix().flatten()  # (9,)
         obs_rl["last_actions"] = self.last_actions.reshape(-1)  # (num_last_actions * act_dim,)
-        # alphabetical key order: important for flax policy
-        ordered_keys = sorted(obs_rl.keys())
-        return np.concatenate([obs_rl[k] for k in ordered_keys], axis=-1).astype(np.float32)
+        if self.obs_layout is None:
+            # alphabetical key order: important for flax policy
+            return np.concatenate([obs_rl[k] for k in sorted(obs_rl)], axis=-1).astype(np.float32)
+        # The training layout ends with privileged critic obs, which the actor does not see
+        actor_layout = {k: v for k, v in self.obs_layout.items() if not k.startswith("~")}
+        assert set(obs_rl) == set(actor_layout), f"Obs keys {sorted(obs_rl)} != {sorted(actor_layout)}"
+        for k, (start, stop) in actor_layout.items():
+            assert obs_rl[k].size == stop - start, f"Obs {k}: size {obs_rl[k].size} != {stop - start}"
+        return np.concatenate([obs_rl[k] for k in actor_layout], axis=-1).astype(np.float32)
 
     @partial(jax.jit, static_argnums=0)
     def _remap_actions(self, actions: Array, low: Array, high: Array, neutral: Array | None = None) -> Array:
@@ -203,6 +211,8 @@ class RotvelRL(Controller):
 
     def _scale_actions(self, actions: Array) -> Array:
         """Rescale actions from [-1, 1] to [low, high] using optional neutral midpoint."""
+        if self.action_coefs is not None:
+            return scale_actions(np.asarray(actions), self.action_coefs)
         return self._remap_actions(actions, self.rotor_vel_min, self.rotor_vel_max, self.rotor_vel_neutral)
 
     def _render(self):

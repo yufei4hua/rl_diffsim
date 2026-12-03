@@ -190,10 +190,11 @@ class ActionTransform(Wrapper):
 class NormalizeActions(Wrapper):
     """Wrapper that exposes actions in [-1, 1] and rescales them to the simulator range.
 
-    The wrapper stores the precomputed `scale` and `mean` as JAX arrays.
+    The mapping is `k0 + k1 * x + k2 * x**2`, and `action_coefs` holds `(k0, k1, k2)` per action dim.
     """
 
     base: struct.PyTreeNode = struct.field(pytree_node=True)
+    action_coefs: tuple = struct.field(pytree_node=False)
 
     step: Callable = struct.field(pytree_node=False)
     reset: Callable = struct.field(pytree_node=False)
@@ -251,6 +252,7 @@ class NormalizeActions(Wrapper):
             k2_fixed = jp.where(k2 > 0, k2_fix_high, k2_fix_low)
             k1 = jp.where(is_monotonic, k1, k1_fixed)
             k2 = jp.where(is_monotonic, k2, k2_fixed)
+        action_coefs = tuple(tuple(float(v) for v in k) for k in (k0, k1, k2))
 
         def _reset(
             env: "NormalizeActions",
@@ -271,7 +273,7 @@ class NormalizeActions(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, action_coefs=action_coefs, step=jax.jit(_step), reset=jax.jit(_reset))
 
 
 # region ZeroYaw
@@ -746,6 +748,8 @@ class NormalizeObs(Wrapper):
     """
 
     base: struct.PyTreeNode = struct.field(pytree_node=True)
+    obs_mean: tuple = struct.field(pytree_node=False)
+    obs_scale: tuple = struct.field(pytree_node=False)
 
     step: Callable = struct.field(pytree_node=False)
     reset: Callable = struct.field(pytree_node=False)
@@ -781,7 +785,13 @@ class NormalizeObs(Wrapper):
             norm_obs = (obs - mean) / scale
             return env, (norm_obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(
+            base=base,
+            obs_mean=tuple(float(v) for v in mean),
+            obs_scale=tuple(float(v) for v in scale),
+            step=jax.jit(_step),
+            reset=jax.jit(_reset),
+        )
 
 
 # region StackObs

@@ -17,6 +17,7 @@ from jax import Array
 from ml_collections import ConfigDict
 
 import wandb
+from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.race_utils import load_config
 from rl_diffsim.envs.wrappers import (
@@ -553,12 +554,8 @@ def train_shac(
             )
 
     if model_path is not None:
-        model_path.parent.mkdir(parents=True, exist_ok=True)
         params = {"actor": agent.actor_states.params, "critic": agent.critic_states.params}
-        with open(model_path, "wb") as f:
-            import pickle
-
-            pickle.dump(params, f)
+        save_checkpoint(model_path, params, args, envs)
         print(f"model saved to {model_path}")
 
     return results
@@ -604,10 +601,7 @@ def evaluate_shac(args: Args, n_eval: int, model_path: Path, render: bool, plot:
         act_dim=eval_env.single_action_space.shape[0],
         hidden_size=args.hidden_size,
     )
-    with open(model_path, "rb") as f:
-        import pickle
-
-        params = pickle.load(f)
+    params = load_checkpoint(model_path)
     agent = agent.replace(
         actor_states=agent.actor_states.replace(params=params["actor"]),
         critic_states=agent.critic_states.replace(params=params["critic"]),

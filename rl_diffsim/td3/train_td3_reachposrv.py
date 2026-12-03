@@ -5,7 +5,6 @@ quadrotor position control using direct RPM setpoints.
 """
 
 import functools
-import pickle
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,6 +20,7 @@ import optax
 from jax import Array
 
 import wandb
+from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 from rl_diffsim.envs.wrappers import (
@@ -587,14 +587,12 @@ def train_td3(
 
     # Save model
     if model_path is not None:
-        model_path.parent.mkdir(parents=True, exist_ok=True)
         params = {
             "actor": agent.actor_states.params,
             "critic1": agent.critic1_state.params,
             "critic2": agent.critic2_state.params,
         }
-        with open(model_path, "wb") as f:
-            pickle.dump(params, f)
+        save_checkpoint(model_path, params, args, envs)
         print(f"Model saved to {model_path}")
 
     return results
@@ -616,8 +614,7 @@ def evaluate_td3(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
         num_layers=args.num_layers,
     )
 
-    with open(model_path, "rb") as f:
-        params = pickle.load(f)
+    params = load_checkpoint(model_path)
     agent = agent.replace(actor_states=agent.actor_states.replace(params=params["actor"]))
 
     episode_rewards = []
@@ -729,8 +726,7 @@ def evaluate_td3_tracking(
     eval_env = make_eval_envs(num_envs=1, jax_device=args.jax_device, args=args)
     eval_env = RecordData.create(eval_env)
 
-    with open(model_path, "rb") as f:
-        params = pickle.load(f)
+    params = load_checkpoint(model_path)
 
     # Infer dimensions from checkpoint so eval is robust to architecture sweeps.
     actor_input_dim = params["actor"]["params"]["Dense_0"]["kernel"].shape[0]

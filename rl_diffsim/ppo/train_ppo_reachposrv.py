@@ -5,7 +5,6 @@ using direct RPM setpoints. Environment setup matches TD3 training.
 """
 
 import functools
-import pickle
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,6 +20,7 @@ import optax
 from jax import Array
 
 import wandb
+from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 from rl_diffsim.envs.wrappers import (
     ActionPenalty,
@@ -484,10 +484,8 @@ def train_ppo(
             )
 
     if model_path is not None:
-        model_path.parent.mkdir(parents=True, exist_ok=True)
         params = {"actor": agent.actor_states.params, "critic": agent.critic_states.params}
-        with open(model_path, "wb") as f:
-            pickle.dump(params, f)
+        save_checkpoint(model_path, params, args, envs)
         print(f"model saved to {model_path}")
 
     return results
@@ -506,8 +504,7 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
         hidden_size=args.hidden_size,
     )
 
-    with open(model_path, "rb") as f:
-        params = pickle.load(f)
+    params = load_checkpoint(model_path)
     agent = agent.replace(
         actor_states=agent.actor_states.replace(params=params["actor"]),
         critic_states=agent.critic_states.replace(params=params["critic"]),

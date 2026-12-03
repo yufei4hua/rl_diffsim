@@ -1,5 +1,7 @@
-"""Integration tests for episode-end signals, observation layout and action normalization."""
+"""Integration tests for episode-end signals, observation layout, action normalization and checkpoints."""
 
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import flax.struct as struct
@@ -9,9 +11,10 @@ import numpy as np
 from gymnasium import spaces
 from jax import Array
 
+from rl_diffsim.checkpoint import describe_env, load_checkpoint, save_checkpoint, scale_actions
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
-from rl_diffsim.envs.wrappers import AutoReset, FlattenJaxObservation, NormalizeActions
+from rl_diffsim.envs.wrappers import ActionPenalty, AutoReset, FlattenJaxObservation, NormalizeActions
 
 NUM_ENVS = 2
 FREQ = 50
@@ -104,3 +107,49 @@ def test_normalize_actions_quadratic_keeps_monotonic_when_neutral_is_off_center(
     np.testing.assert_allclose(raw[50], neutral, atol=1e-6)
     np.testing.assert_allclose([raw[0, 0], raw[-1, 1]], [low[0], high[1]], atol=1e-6)
     assert np.all(np.diff(raw, axis=0) >= 0)
+
+
+def test_checkpoint_obs_layout_slices_flat_obs():
+    """Each obs_layout slice of the flat observation equals the matching dict observation."""
+    env = NormalizeActions.create(FigureEightEnv.create(num_envs=NUM_ENVS, freq=FREQ, device="cpu"))
+    dict_env = ActionPenalty.create(env, num_actions=2)
+    flat_env = FlattenJaxObservation.create(dict_env)
+    _, (obs, _) = dict_env.reset(dict_env, seed=0)
+    _, (flat_obs, _) = flat_env.reset(flat_env, seed=0)
+
+    desc = describe_env(flat_env)
+    assert set(desc["obs_layout"]) == set(obs)
+    assert max(stop for _, stop in desc["obs_layout"].values()) == desc["obs_dim"] == flat_obs.shape[-1]
+    for key, (start, stop) in desc["obs_layout"].items():
+        np.testing.assert_array_equal(flat_obs[:, start:stop], jp.reshape(obs[key], (NUM_ENVS, -1)))
+
+
+def test_checkpoint_action_coefs_match_normalize_actions():
+    """scale_actions with the stored coefficients reproduces the NormalizeActions mapping."""
+    env = NormalizeActions.create(ActionRecorder.create([0.0, 0.0], [1.0, 1.0]), neutral=jp.array([0.1, 0.6]))
+    x = jp.linspace(-1.0, 1.0, 11)[:, None].repeat(2, axis=1)
+    np.testing.assert_allclose(
+        scale_actions(np.asarray(x), env.action_coefs), normalized_to_raw(env, x), atol=1e-6
+    )
+
+
+@dataclass(frozen=True)
+class TinyArgs:
+    """Stand-in for a training script's Args."""
+
+    seed: int = 1
+    hidden_size: int = 8
+
+
+def test_checkpoint_roundtrip(tmp_path: Path):
+    """A saved checkpoint keeps the params and adds the args and the env description."""
+    env = FlattenJaxObservation.create(
+        NormalizeActions.create(FigureEightEnv.create(num_envs=1, device="cpu"))
+    )
+    params = {"actor": {"w": np.ones(3)}}
+    save_checkpoint(tmp_path / "m.ckpt", params, TinyArgs(), env)
+
+    ckpt = load_checkpoint(tmp_path / "m.ckpt")
+    np.testing.assert_array_equal(ckpt["actor"]["w"], params["actor"]["w"])
+    assert ckpt["args"] == {"seed": 1, "hidden_size": 8}
+    assert ckpt["env"]["act_dim"] == 4 and len(ckpt["env"]["action_coefs"]) == 3

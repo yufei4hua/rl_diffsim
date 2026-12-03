@@ -27,6 +27,7 @@ from rl_diffsim.envs.wrappers import (
     NormalizeActions,
     RecordData,
 )
+from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
 
 
 # region Arguments
@@ -223,7 +224,7 @@ def update_policy(
 
 
 # region Train
-def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> None:
+def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> TrainResult:
     """Train.
 
     JAX/Flax training: collect rollouts using the numpy env API, compute GAE in JAX,
@@ -305,11 +306,7 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     print(f"Actor grad norm: mean {np.mean(grad_norms):.3g}, max {np.max(grad_norms):.3g}")
     if args.log_grad_var:
         print(f"Per-env actor grad variance: mean {np.mean(grad_vars):.3g}, max {np.max(grad_vars):.3g}")
-    ended = all_data["dones"].any(axis=-1)
-    sum_rewards_hist = [
-        float(np.mean(sum_reward[done]))
-        for sum_reward, done in zip(all_data["sum_rewards"][ended], all_data["dones"][ended])
-    ]
+    env_steps, episode_return = episode_returns(all_data["sum_rewards"], all_data["dones"], args.num_envs)
     if wandb_enabled:
         # Log aggregated metrics
         for iter_idx in range(args.num_iterations):
@@ -345,13 +342,14 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
             pickle.dump(params, f)
         print(f"model saved to {model_path}")
 
-    return sum_rewards_hist, training_time
+    losses = {"p_loss": p_losses, "actor_grad_norm": grad_norms}
+    if args.log_grad_var:
+        losses["actor_grad_var"] = grad_vars
+    return TrainResult(env_steps, episode_return, iteration_means(losses, args.num_iterations), training_time)
 
 
 # region Evaluate
-def evaluate_bptt(
-    args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True
-) -> tuple[float, float, list, list]:
+def evaluate_bptt(args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True) -> EvalResult:
     """Evaluate the trained policy (Flax/Agent).
 
     Loads params from `model_path` (pickle of {'actor':..., 'critic':...}) and runs
@@ -401,7 +399,12 @@ def evaluate_bptt(
 
     eval_env.close()
 
-    return fig, rmse_pos, episode_rewards, episode_lengths
+    metrics = {
+        "mean_rewards": float(np.mean(episode_rewards)),
+        "mean_steps": float(np.mean(episode_lengths)),
+        "pos_rmse_mm": float(rmse_pos * 1000),
+    }
+    return EvalResult(metrics, episode_rewards, fig)
 
 
 # region Main
@@ -424,18 +427,11 @@ def main(
         train_bptt(args, model_path, jax_device, wandb_enabled)
 
     if n_eval > 0:  # use "--n_eval <N>" to perform N evaluation episodes
-        fig, rmse_pos, episode_rewards, episode_lengths = evaluate_bptt(
-            args, n_eval, model_path, render, plot
-        )
+        result = evaluate_bptt(args, n_eval, model_path, render, plot)
         if wandb_enabled and train:
-            logs = {
-                "eval/mean_rewards": np.mean(episode_rewards),
-                "eval/mean_steps": np.mean(episode_lengths),
-            }
-            if fig is not None:
-                logs["eval/eval_plot"] = wandb.Image(fig)
-            if rmse_pos is not None:
-                logs["eval/pos_rmse_mm"] = rmse_pos
+            logs = {f"eval/{k}": v for k, v in result.metrics.items()}
+            if result.fig is not None:
+                logs["eval/eval_plot"] = wandb.Image(result.fig)
             wandb.log(logs)
             wandb.finish()
 

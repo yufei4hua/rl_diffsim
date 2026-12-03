@@ -42,15 +42,14 @@ def train():
         args = Args.create(**cfg)
         model_path = Path(__file__).parents[2] / "saves/bptt_model_flax_sweep.ckpt"
         jax_device = args.jax_device
-        sum_rewards_hist, training_time = train_shac(
-            args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True
-        )
+        train_result = train_shac(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
         # average over rewards curve: aiming at faster convergence
-        mean_rewards = np.asarray(sum_rewards_hist).mean()
+        mean_rewards = train_result.episode_return.mean()
         # score based on final performance
-        _, success_count, episode_rewards, avg_lap_time = evaluate_shac(
-            args=args, n_eval=20, model_path=model_path, render=False, plot=False
-        )
+        eval_result = evaluate_shac(args=args, n_eval=20, model_path=model_path, render=False, plot=False)
+        success_count = eval_result.metrics["success_count"]
+        avg_lap_time = eval_result.metrics["avg_lap_time_s"]
+        episode_rewards = eval_result.episode_rewards
         score = success_count - avg_lap_time * 5.0
         run.log({"score": score})
         run.log({"mean_rewards": mean_rewards})

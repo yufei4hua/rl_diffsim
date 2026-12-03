@@ -42,11 +42,10 @@ def train():
         args = Args.create(**cfg)
         model_path = Path(__file__).parents[2] / "saves/bptt_model_flax_sweep.ckpt"
         jax_device = args.jax_device
-        sum_rewards_hist, training_time = train_bptt(
-            args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True
-        )
+        train_result = train_bptt(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
+        training_time = train_result.wall_time
         # average over rewards curve: aiming at faster convergence
-        mean_rewards = np.asarray(sum_rewards_hist).mean()
+        mean_rewards = train_result.episode_return.mean()
         # # score based on final performance
         # _, success_count, episode_rewards, avg_lap_time = evaluate_bptt(
         #     args=args, n_eval=20, model_path=model_path, render=False, plot=False
@@ -58,9 +57,9 @@ def train():
         # run.log({"success_count": success_count})
         # run.log({"avg_lap_time": avg_lap_time})
 
-        _, rmse_pos, episode_rewards, _ = evaluate_bptt(
-            args=args, n_eval=1, model_path=model_path, render=False
-        )
+        eval_result = evaluate_bptt(args=args, n_eval=1, model_path=model_path, render=False)
+        rmse_pos = eval_result.metrics["pos_rmse_mm"] / 1000
+        episode_rewards = eval_result.episode_rewards
         score = 0.0
         # score += mean_rewards
         score += -rmse_pos

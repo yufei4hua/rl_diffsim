@@ -34,6 +34,7 @@ from rl_diffsim.envs.wrappers import (
     QuatToMatrixObs,
     RecordData,
 )
+from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
 from rl_diffsim.td3.td3_agent import TD3Agent
 
 
@@ -437,7 +438,7 @@ def update_policy(
 
 
 # region train_td3
-def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> tuple:
+def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> TrainResult:
     """Train TD3 agent."""
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
@@ -534,41 +535,38 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss = jax.device_get(
         (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss)
     )
-    reward_history = []
+    sum_rewards = np.concatenate(
+        [pre_rollout_data.sum_rewards, all_rollout_data.sum_rewards.reshape(-1, args.num_envs)]
+    )
+    dones = np.concatenate([pre_rollout_data.dones, all_rollout_data.dones.reshape(-1, args.num_envs)])
+    env_steps, episode_return = episode_returns(sum_rewards, dones, args.num_envs)
 
-    # Log pre-exploration episodes
-    for step_dones, step_rewards in zip(pre_rollout_data.dones, pre_rollout_data.sum_rewards):
-        if np.any(step_dones):
-            reward_history.append(float(np.mean(step_rewards[step_dones])))
-
-    if len(reward_history) > 0:
-        print(f"Pre-exploration: {len(reward_history)} episodes, mean reward: {np.mean(reward_history):.2f}")
+    pre_exploration = env_steps <= args.learning_starts
+    if np.any(pre_exploration):
+        pre_reward = np.mean(episode_return[pre_exploration])
+        print(f"Pre-exploration: {np.sum(pre_exploration)} episodes, mean reward: {pre_reward:.2f}")
         if wandb_enabled:
-            wandb.log({"train/episode_reward": np.mean(reward_history)}, step=args.learning_starts)
+            wandb.log({"train/episode_reward": pre_reward}, step=args.learning_starts)
 
-    # Log training iterations
-    for iter_idx in range(args.num_iterations):
-        global_step = args.learning_starts + (iter_idx + 1) * args.rollout_batchsize
+    if wandb_enabled:
+        # Log training iterations
+        for iter_idx in range(args.num_iterations):
+            global_step = args.learning_starts + (iter_idx + 1) * args.rollout_batchsize
 
-        # Log episode rewards
-        for step_dones, step_rewards in zip(
-            all_rollout_data.dones[iter_idx], all_rollout_data.sum_rewards[iter_idx]
-        ):
-            if np.any(step_dones):
-                mean_reward = float(np.mean(step_rewards[step_dones]))
-                reward_history.append(mean_reward)
-                if wandb_enabled:
-                    wandb.log({"train/episode_reward": mean_reward}, step=global_step)
+            # Log episode rewards
+            in_iteration = (env_steps > global_step - args.rollout_batchsize) & (env_steps <= global_step)
+            for mean_reward in episode_return[in_iteration]:
+                wandb.log({"train/episode_reward": float(mean_reward)}, step=global_step)
 
-        # Log losses every 10 iterations
-        if wandb_enabled and iter_idx % 10 == 0:
-            wandb.log(
-                {
-                    "losses/critic_loss": float(all_critic_loss[iter_idx]),
-                    "losses/actor_loss": float(all_actor_loss[iter_idx]),
-                },
-                step=global_step,
-            )
+            # Log losses every 10 iterations
+            if iter_idx % 10 == 0:
+                wandb.log(
+                    {
+                        "losses/critic_loss": float(all_critic_loss[iter_idx]),
+                        "losses/actor_loss": float(all_actor_loss[iter_idx]),
+                    },
+                    step=global_step,
+                )
 
     if wandb_enabled:
         wandb.log({"charts/SPS": sps}, step=args.total_timesteps)
@@ -585,13 +583,12 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             pickle.dump(params, f)
         print(f"Model saved to {model_path}")
 
-    return reward_history, training_time
+    losses = {"critic_loss": all_critic_loss, "actor_loss": all_actor_loss}
+    return TrainResult(env_steps, episode_return, iteration_means(losses, args.num_iterations), training_time)
 
 
 # region Evaluate
-def evaluate_td3(
-    args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True
-) -> tuple[Any, float, list, list]:
+def evaluate_td3(args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True) -> EvalResult:
     """Evaluate trained TD3 policy."""
     eval_env = make_jitted_envs(num_envs=1, jax_device=args.jax_device, args=args)
     eval_env = RecordData.create(eval_env)
@@ -643,7 +640,12 @@ def evaluate_td3(
     print(f"Eval Mean Reward: {np.mean(episode_rewards):.2f}, RMSE: {rmse_pos * 1000:.3f} mm")
     eval_env.close()
 
-    return fig, rmse_pos, episode_rewards, episode_lengths
+    metrics = {
+        "mean_rewards": float(np.mean(episode_rewards)),
+        "mean_steps": float(np.mean(episode_lengths)),
+        "pos_rmse_mm": float(rmse_pos * 1000),
+    }
+    return EvalResult(metrics, episode_rewards, fig)
 
 
 def make_eval_envs(num_envs: int, jax_device: str, args: Args, reset_rotor: bool = True) -> FigureEightEnv:
@@ -709,7 +711,7 @@ def _build_figure8_reference(
 
 def evaluate_td3_tracking(
     args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True
-) -> tuple[Any, float, list, list]:
+) -> EvalResult:
     """Evaluate TD3 actor on Figure-8 tracking with goal-relative position/velocity observations."""
     eval_env = make_eval_envs(num_envs=1, jax_device=args.jax_device, args=args)
     eval_env = RecordData.create(eval_env)
@@ -781,7 +783,12 @@ def evaluate_td3_tracking(
     print(f"Tracking Eval Mean Reward: {np.mean(episode_rewards):.2f}, RMSE: {rmse_pos * 1000:.3f} mm")
     eval_env.close()
 
-    return fig, rmse_pos, episode_rewards, episode_lengths
+    metrics = {
+        "mean_rewards": float(np.mean(episode_rewards)),
+        "mean_steps": float(np.mean(episode_lengths)),
+        "pos_rmse_mm": float(rmse_pos * 1000),
+    }
+    return EvalResult(metrics, episode_rewards, fig)
 
 
 # region Main
@@ -799,23 +806,16 @@ def main(
     jax_device = args.jax_device
 
     if train:
-        reward_history, training_time = train_td3(args, model_path, jax_device, wandb_enabled)
+        train_td3(args, model_path, jax_device, wandb_enabled)
 
     if n_eval > 0:
         if tracking_eval:
-            fig, rmse_pos, episode_rewards, episode_lengths = evaluate_td3_tracking(
-                args, n_eval, model_path, render, plot
-            )
-        fig, rmse_pos, episode_rewards, episode_lengths = evaluate_td3(args, n_eval, model_path, render, plot)
+            evaluate_td3_tracking(args, n_eval, model_path, render, plot)
+        result = evaluate_td3(args, n_eval, model_path, render, plot)
         if wandb_enabled and train:
-            logs = {
-                "eval/mean_rewards": np.mean(episode_rewards),
-                "eval/mean_steps": np.mean(episode_lengths),
-            }
-            if fig is not None:
-                logs["eval/eval_plot"] = wandb.Image(fig)
-            if rmse_pos is not None:
-                logs["eval/pos_rmse_mm"] = rmse_pos * 1000
+            logs = {f"eval/{k}": v for k, v in result.metrics.items()}
+            if result.fig is not None:
+                logs["eval/eval_plot"] = wandb.Image(result.fig)
             wandb.log(logs)
             wandb.finish()
 

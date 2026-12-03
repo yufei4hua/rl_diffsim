@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import numpy as np
-
 import wandb
 from rl_diffsim.td3.train_td3_reachposrv import Args, evaluate_td3, evaluate_td3_tracking, train_td3
 
@@ -42,25 +40,22 @@ def train():
         model_path = Path(__file__).parents[2] / "saves/td3_rprv_model_sweep.ckpt"
         jax_device = args.jax_device
 
-        reward_history, training_time = train_td3(
-            args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True
-        )
+        train_result = train_td3(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
+        training_time = train_result.wall_time
 
         # Average over rewards curve: aiming at faster convergence
-        mean_rewards = np.asarray(reward_history).mean() if len(reward_history) > 0 else 0.0
+        mean_rewards = train_result.episode_return.mean() if len(train_result.episode_return) > 0 else 0.0
 
         # Score based on final performance
-        _, _, episode_rewards, episode_lengths = evaluate_td3(
-            args=args, n_eval=5, model_path=model_path, render=False, plot=False
-        )
+        eval_result = evaluate_td3(args=args, n_eval=5, model_path=model_path, render=False, plot=False)
         # Score based on tracking evaluation performance
-        _, rmse_pos, _, _ = evaluate_td3_tracking(
+        tracking_result = evaluate_td3_tracking(
             args=args, n_eval=1, model_path=model_path, render=False, plot=False
         )
 
         # Score: maximize reward while minimizing RMSE.
-        final_reward = float(np.mean(episode_rewards))
-        rmse_pos_mm = float(rmse_pos * 1000.0)
+        final_reward = eval_result.metrics["mean_rewards"]
+        rmse_pos_mm = tracking_result.metrics["pos_rmse_mm"]
         score = mean_rewards - rmse_pos_mm
 
         run.log({"score": score})
@@ -68,7 +63,7 @@ def train():
         run.log({"training_time": training_time})
         run.log({"final_reward": final_reward})
         run.log({"rmse_pos_mm": rmse_pos_mm})
-        run.log({"mean_episode_length": np.mean(episode_lengths)})
+        run.log({"mean_episode_length": eval_result.metrics["mean_steps"]})
 
 
 # 2: Define the search space

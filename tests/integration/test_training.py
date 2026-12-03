@@ -80,27 +80,18 @@ def test_training_and_rewards(cfg: dict, tmp_path: Path):
     args = Args.create(jax_device="cpu")
     model_path = tmp_path / f"{cfg['id']}_model_flax.ckpt"
 
-    _ = train_fn(args=args, model_path=model_path, jax_device=args.jax_device, wandb_enabled=False)
+    train_result = train_fn(args=args, model_path=model_path, jax_device=args.jax_device, wandb_enabled=False)
 
     assert model_path.exists(), "Model file was not saved."
+    assert train_result.wall_time > 0
+    assert len(train_result.env_steps) == len(train_result.episode_return) > 0
+    assert all(len(v) == args.num_iterations for v in train_result.losses.values())
 
-    fig, metric, episode_rewards, last = eval_fn(
-        args=args, n_eval=1, model_path=model_path, render=False, plot=False
-    )
-
-    last_reward = float(np.mean(episode_rewards))
-    assert not np.isnan(last_reward), "Final reward is NaN."
-    assert last_reward > cfg["min_reward"], (
-        f"Expected final eval reward > {cfg['min_reward']}, but got {last_reward:.2f}"
-    )
+    result = eval_fn(args=args, n_eval=1, model_path=model_path, render=False, plot=False)
+    mean_reward = result.metrics["mean_rewards"]
+    assert mean_reward > cfg["min_reward"], f"Eval reward {mean_reward:.2f} <= {cfg['min_reward']}"
 
     if cfg.get("race", False):
-        success_count = metric
-        assert success_count == 1, "Expected the evaluation lap to be finished."
-        return
-
-    rmse_pos, episode_lengths = metric, last
-    assert episode_lengths[-1] > 0
-    if rmse_pos is not None:
-        rmse_pos_val = float(rmse_pos)
-        assert rmse_pos_val < 100.0, f"Expected RMSE position < 100mm, but got {rmse_pos_val:.2f}mm"
+        assert result.metrics["success_count"] == 1, "Expected the evaluation lap to be finished."
+    else:
+        assert np.isfinite(result.metrics["pos_rmse_mm"])

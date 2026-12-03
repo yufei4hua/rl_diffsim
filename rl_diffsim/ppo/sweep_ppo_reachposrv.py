@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import numpy as np
-
 import wandb
 from rl_diffsim.ppo.train_ppo_reachposrv import Args, evaluate_ppo, train_ppo
 
@@ -29,28 +27,25 @@ def train():
         model_path = Path(__file__).parents[2] / "saves/ppo_rprv_model_sweep.ckpt"
         jax_device = args.jax_device
 
-        reward_history, training_time = train_ppo(
-            args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True
-        )
+        train_result = train_ppo(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
+        training_time = train_result.wall_time
 
         # Average over rewards curve: aiming at faster convergence
-        mean_rewards = np.asarray(reward_history).mean() if len(reward_history) > 0 else 0.0
+        mean_rewards = train_result.episode_return.mean() if len(train_result.episode_return) > 0 else 0.0
 
         # Score based on final performance
-        _, rmse_pos, episode_rewards, episode_lengths = evaluate_ppo(
-            args=args, n_eval=5, model_path=model_path, render=False, plot=False
-        )
+        eval_result = evaluate_ppo(args=args, n_eval=5, model_path=model_path, render=False, plot=False)
+        final_reward = eval_result.metrics["mean_rewards"]
 
         # Score: higher reward and lower position error is better
-        final_reward = np.mean(episode_rewards)
         score = mean_rewards - training_time * 5.0
 
         run.log({"score": score})
         run.log({"mean_rewards": mean_rewards})
         run.log({"training_time": training_time})
         run.log({"final_reward": final_reward})
-        run.log({"rmse_pos_mm": rmse_pos * 1000})
-        run.log({"mean_episode_length": np.mean(episode_lengths)})
+        run.log({"rmse_pos_mm": eval_result.metrics["pos_rmse_mm"]})
+        run.log({"mean_episode_length": eval_result.metrics["mean_steps"]})
 
 
 # 2: Define the search space

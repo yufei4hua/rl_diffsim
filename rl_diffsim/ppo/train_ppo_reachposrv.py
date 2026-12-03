@@ -31,6 +31,7 @@ from rl_diffsim.envs.wrappers import (
     RecordData,
 )
 from rl_diffsim.ppo.ppo_agent import Agent
+from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
 
 
 # region Arguments
@@ -336,7 +337,7 @@ def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> fl
 
 
 # region Train
-def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> None:
+def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> TrainResult:
     """Train PPO agent on ReachPos task."""
     # setup training
     if wandb_enabled and wandb.run is None:
@@ -432,11 +433,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss = jax.device_get(
         (all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss)
     )
-    ended = all_data["dones"].any(axis=-1)
-    sum_rewards_hist = [
-        float(np.mean(sum_reward[done]))
-        for sum_reward, done in zip(all_data["sum_rewards"][ended], all_data["dones"][ended])
-    ]
+    env_steps, episode_return = episode_returns(all_data["sum_rewards"], all_data["dones"], args.num_envs)
     if wandb_enabled:
         # Log aggregated metrics
         for iter_idx in range(args.num_iterations):
@@ -471,13 +468,18 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             pickle.dump(params, f)
         print(f"model saved to {model_path}")
 
-    return sum_rewards_hist, training_time
+    losses = {
+        "pg_loss": all_pg_loss,
+        "v_loss": all_v_loss,
+        "entropy_loss": all_entropy_loss,
+        "approx_kl": all_approx_kl,
+        "explained_var": all_explained_var,
+    }
+    return TrainResult(env_steps, episode_return, iteration_means(losses, args.num_iterations), training_time)
 
 
 # region Evaluate
-def evaluate_ppo(
-    args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True
-) -> tuple[Any, float, list, list]:
+def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: bool = True) -> EvalResult:
     """Evaluate trained PPO policy."""
     eval_env = make_jitted_envs(num_envs=1, jax_device=args.jax_device, args=args)
     eval_env = RecordData.create(eval_env)
@@ -529,7 +531,12 @@ def evaluate_ppo(
     print(f"Eval Mean Reward: {np.mean(episode_rewards):.2f}, RMSE: {rmse_pos * 1000:.3f} mm")
     eval_env.close()
 
-    return fig, rmse_pos, episode_rewards, episode_lengths
+    metrics = {
+        "mean_rewards": float(np.mean(episode_rewards)),
+        "mean_steps": float(np.mean(episode_lengths)),
+        "pos_rmse_mm": float(rmse_pos * 1000),
+    }
+    return EvalResult(metrics, episode_rewards, fig)
 
 
 # region Main
@@ -542,19 +549,14 @@ def main(
     jax_device = args.jax_device
 
     if train:
-        reward_history, training_time = train_ppo(args, model_path, jax_device, wandb_enabled)
+        train_ppo(args, model_path, jax_device, wandb_enabled)
 
     if n_eval > 0:
-        fig, rmse_pos, episode_rewards, episode_lengths = evaluate_ppo(args, n_eval, model_path, render, plot)
+        result = evaluate_ppo(args, n_eval, model_path, render, plot)
         if wandb_enabled and train:
-            logs = {
-                "eval/mean_rewards": np.mean(episode_rewards),
-                "eval/mean_steps": np.mean(episode_lengths),
-            }
-            if fig is not None:
-                logs["eval/eval_plot"] = wandb.Image(fig)
-            if rmse_pos is not None:
-                logs["eval/pos_rmse_mm"] = rmse_pos * 1000
+            logs = {f"eval/{k}": v for k, v in result.metrics.items()}
+            if result.fig is not None:
+                logs["eval/eval_plot"] = wandb.Image(result.fig)
             wandb.log(logs)
             wandb.finish()
 

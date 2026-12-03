@@ -7,10 +7,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install submodules
-        run: |
-          git submodule update --init --recursive
-
       - name: Setup Pixi (installs pixi + caches envs) # https://github.com/marketplace/actions/setup-pixi
         uses: prefix-dev/setup-pixi@v0.9.0            # pin the action version
         with:

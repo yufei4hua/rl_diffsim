@@ -2,7 +2,6 @@
 **.egg-info/
 **/__pycache__/
 **/*.secret
-saves
 .pytest_cache
 **/*.json
 **/*.csv
@@ -10,6 +9,14 @@ plots/
 c_generated_code/
 /build
 **/*.png
+!rl_diffsim/envs/assets/*.png
+
+# Training outputs, except the committed race policies, their plots and the README snapshots
+saves/*
+!saves/*race*_model.ckpt
+!saves/*race*_eval_plot.png
+!saves/*race*_deploy_plot.png
+!saves/*_snapshot.png
 
 # pixi environments
 .pixi/*

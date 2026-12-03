@@ -42,7 +42,9 @@ def train():
         args = Args.create(**cfg)
         model_path = Path(__file__).parents[2] / "saves/bptt_model_flax_sweep.ckpt"
         jax_device = args.jax_device
-        train_result = train_bptt(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
+        train_result = train_bptt(
+            args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True
+        )[0]
         training_time = train_result.wall_time
         # average over rewards curve: aiming at faster convergence
         mean_rewards = train_result.episode_return.mean()

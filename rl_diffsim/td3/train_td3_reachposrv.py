@@ -45,6 +45,8 @@ class Args:
 
     seed: int = 42
     """seed of the experiment"""
+    num_seeds: int = 1
+    """the number of seeds (seed, seed + 1, ...) trained in parallel with jax.vmap"""
     jax_device: str = "gpu"
     """environment device"""
     exp_name: str = "td3_rprv"
@@ -438,31 +440,19 @@ def update_policy(
 
 
 # region train_td3
-def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> TrainResult:
+def train_td3(
+    args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False
+) -> list[TrainResult]:
     """Train TD3 agent."""
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
 
     setup_start = time.time()
-    key = jax.random.PRNGKey(args.seed)
     print(f"Training on device: {jax_device}")
 
     # Create environments
     envs = make_jitted_envs(args.num_envs, jax_device, args)
     envs = AutoReset.create(envs)
-
-    # Create agent
-    key, init_key = jax.random.split(key)
-    agent = TD3Agent.create(
-        key=init_key,
-        obs_dim=envs.single_observation_space.shape[0],
-        act_dim=envs.single_action_space.shape[0],
-        actor_obs_dim=envs.single_observation_space.shape[0] - 4,  # last 4 obs are privileged critic obs
-        hidden_size=args.hidden_size,
-        num_layers=args.num_layers,
-        actor_lr=args.actor_lr,
-        critic_lr=args.critic_lr,
-    )
 
     # Create buffer
     buffer = ReplayBuffer.create(
@@ -471,11 +461,26 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         act_dim=envs.single_action_space.shape[0],
     )
     buffer = jax.device_put(buffer)
-    print(f"Setup took {time.time() - setup_start:.2f}s")
 
-    # Reset environments
-    envs, (obs, _) = envs.reset(envs, seed=args.seed)
-    sum_rewards = jp.zeros((args.num_envs,), dtype=jp.float32)
+    # Create agent, envs and buffer, one of each per seed
+    def init_carry(seed: Array) -> tuple:
+        key = jax.random.PRNGKey(seed)
+        key, init_key = jax.random.split(key)
+        agent = TD3Agent.create(
+            key=init_key,
+            obs_dim=envs.single_observation_space.shape[0],
+            act_dim=envs.single_action_space.shape[0],
+            actor_obs_dim=envs.single_observation_space.shape[0] - 4,  # last 4 obs are privileged critic obs
+            hidden_size=args.hidden_size,
+            num_layers=args.num_layers,
+            actor_lr=args.actor_lr,
+            critic_lr=args.critic_lr,
+        )
+        seed_envs, (obs, _) = envs.reset(envs, seed=seed)
+        return seed_envs, agent, obs, jp.zeros((args.num_envs,), dtype=jp.float32), key, buffer
+
+    carry = jax.vmap(init_carry)(args.seed + jp.arange(args.num_seeds))
+    print(f"Setup took {time.time() - setup_start:.2f}s")
 
     print(f"Pre-exploration: {args.learning_starts} timesteps")
     print(f"Training: {args.num_iterations} iterations (N={args.num_steps}, M={args.updates_epochs})")
@@ -493,7 +498,6 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
 
         return (envs, agent, buffer, obs, sum_rewards, key), (rollout_data, critic_loss, actor_loss)
 
-    @jax.jit
     def train_fn(
         envs: struct.PyTreeNode,
         agent: TD3Agent,
@@ -517,29 +521,39 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     # Compile the whole training ahead of time to exclude compilation from the timing
     print("JIT compiling... ", end="", flush=True)
     compile_start = time.time()
-    train_fn = train_fn.lower(envs, agent, obs, sum_rewards, key, buffer).compile()
+    train_fn = jax.jit(jax.vmap(train_fn)).lower(*carry).compile()
     print(f"done ({time.time() - compile_start:.2f}s)")
 
     # Training
     train_start = time.time()
     print("Start training TD3...")
-    agent, (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss) = train_fn(
-        envs, agent, obs, sum_rewards, key, buffer
-    )
+    agent, outputs = train_fn(*carry)
     jax.block_until_ready(agent)
     training_time = time.time() - train_start
     sps = args.total_timesteps / training_time
     print(f"Training {args.total_timesteps} steps took {training_time:.2f}s ({sps:.0f} SPS)")
 
     # === Post-training logging ===
-    pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss = jax.device_get(
-        (pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss)
-    )
-    sum_rewards = np.concatenate(
-        [pre_rollout_data.sum_rewards, all_rollout_data.sum_rewards.reshape(-1, args.num_envs)]
-    )
-    dones = np.concatenate([pre_rollout_data.dones, all_rollout_data.dones.reshape(-1, args.num_envs)])
-    env_steps, episode_return = episode_returns(sum_rewards, dones, args.num_envs)
+    outputs = jax.device_get(outputs)
+    results = []
+    for seed_idx in range(args.num_seeds):
+        pre_rollout_data, all_rollout_data, all_critic_loss, all_actor_loss = jax.tree.map(
+            lambda x: x[seed_idx], outputs
+        )
+        sum_rewards = np.concatenate(
+            [pre_rollout_data.sum_rewards, all_rollout_data.sum_rewards.reshape(-1, args.num_envs)]
+        )
+        dones = np.concatenate([pre_rollout_data.dones, all_rollout_data.dones.reshape(-1, args.num_envs)])
+        env_steps, episode_return = episode_returns(sum_rewards, dones, args.num_envs)
+        losses = iteration_means(
+            {"critic_loss": all_critic_loss, "actor_loss": all_actor_loss}, args.num_iterations
+        )
+        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+
+    # Print, log and save the first seed
+    env_steps, episode_return = results[0].env_steps, results[0].episode_return
+    _, _, all_critic_loss, all_actor_loss = jax.tree.map(lambda x: x[0], outputs)
+    agent = jax.tree.map(lambda x: x[0], agent)
 
     pre_exploration = env_steps <= args.learning_starts
     if np.any(pre_exploration):
@@ -583,8 +597,7 @@ def train_td3(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             pickle.dump(params, f)
         print(f"Model saved to {model_path}")
 
-    losses = {"critic_loss": all_critic_loss, "actor_loss": all_actor_loss}
-    return TrainResult(env_steps, episode_return, iteration_means(losses, args.num_iterations), training_time)
+    return results
 
 
 # region Evaluate

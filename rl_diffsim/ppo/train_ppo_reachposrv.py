@@ -41,6 +41,8 @@ class Args:
 
     seed: int = 42
     """seed of the experiment"""
+    num_seeds: int = 1
+    """the number of seeds (seed, seed + 1, ...) trained in parallel with jax.vmap"""
     jax_device: str = "gpu"
     """environment device"""
     exp_name: str = "ppo_rprv"
@@ -337,14 +339,15 @@ def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> fl
 
 
 # region Train
-def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False) -> TrainResult:
+def train_ppo(
+    args: Args, model_path: Path, jax_device: str, wandb_enabled: bool = False
+) -> list[TrainResult]:
     """Train PPO agent on ReachPos task."""
     # setup training
     if wandb_enabled and wandb.run is None:
         wandb.init(project=args.wandb_project_name, entity=args.wandb_entity, config=vars(args))
 
     setup_start_time = time.time()
-    key = jax.random.PRNGKey(args.seed)
     print("Training on device:", jax_device)
 
     # make envs
@@ -364,21 +367,24 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         actor_lr = args.actor_lr
         critic_lr = args.critic_lr
 
-    # setup agent
-    init_key, key = jax.random.split(key)
-    agent = Agent.create(
-        key=init_key,
-        obs_dim=envs.single_observation_space.shape[0],
-        act_dim=envs.single_action_space.shape[0],
-        hidden_size=args.hidden_size,
-        actor_lr=actor_lr,
-        critic_lr=critic_lr,
-        max_grad_norm=args.max_grad_norm,
-    )
-    print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
+    # setup agent and envs, one of each per seed
+    def init_carry(seed: Array) -> tuple:
+        key = jax.random.PRNGKey(seed)
+        init_key, key = jax.random.split(key)
+        agent = Agent.create(
+            key=init_key,
+            obs_dim=envs.single_observation_space.shape[0],
+            act_dim=envs.single_action_space.shape[0],
+            hidden_size=args.hidden_size,
+            actor_lr=actor_lr,
+            critic_lr=critic_lr,
+            max_grad_norm=args.max_grad_norm,
+        )
+        seed_envs, (next_obs, _) = envs.reset(envs, seed=seed)
+        return seed_envs, agent, key, next_obs, jp.zeros((args.num_envs,))
 
-    envs, (next_obs, _) = envs.reset(envs, seed=args.seed)
-    sum_rewards = jp.zeros((args.num_envs,))
+    carry = jax.vmap(init_carry)(args.seed + jp.arange(args.num_seeds))
+    print("Make envs and agent took {:.5f} s".format(time.time() - setup_start_time))
 
     # Define single iteration function for scan
     def train_iteration(carry: tuple, _) -> tuple[tuple, tuple]:
@@ -414,15 +420,12 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
         return jax.lax.scan(train_iteration, carry, length=args.num_iterations)
 
     start_compile_time = time.time()
-    train_fn = jax.jit(train_fn).lower((envs, agent, key, next_obs, sum_rewards)).compile()
+    train_fn = jax.jit(jax.vmap(train_fn)).lower(carry).compile()
     print("JAX compile took {:.5f} s".format(time.time() - start_compile_time))
 
     # start the game
     train_start_time = time.time()
-    (
-        (envs, agent, key, next_obs, sum_rewards),
-        (all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var),
-    ) = train_fn((envs, agent, key, next_obs, sum_rewards))
+    (envs, agent, key, next_obs, sum_rewards), outputs = train_fn(carry)
 
     next_obs.block_until_ready()
     training_time = time.time() - train_start_time
@@ -430,9 +433,28 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
     print(f"Training for {total_steps} steps took {training_time:.2f} seconds.")
 
     # Post-training logging
-    all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss = jax.device_get(
-        (all_data, all_approx_kl, all_entropy_loss, all_explained_var, all_pg_loss, all_v_loss)
+    outputs = jax.device_get(outputs)
+    results = []
+    for seed_idx in range(args.num_seeds):
+        all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var = jax.tree.map(
+            lambda x: x[seed_idx], outputs
+        )
+        env_steps, episode_return = episode_returns(all_data["sum_rewards"], all_data["dones"], args.num_envs)
+        losses = {
+            "pg_loss": all_pg_loss,
+            "v_loss": all_v_loss,
+            "entropy_loss": all_entropy_loss,
+            "approx_kl": all_approx_kl,
+            "explained_var": all_explained_var,
+        }
+        losses = iteration_means(losses, args.num_iterations)
+        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+
+    # Print, log and save the first seed
+    all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var = jax.tree.map(
+        lambda x: x[0], outputs
     )
+    agent = jax.tree.map(lambda x: x[0], agent)
     env_steps, episode_return = episode_returns(all_data["sum_rewards"], all_data["dones"], args.num_envs)
     if wandb_enabled:
         # Log aggregated metrics
@@ -468,14 +490,7 @@ def train_ppo(args: Args, model_path: Path, jax_device: str, wandb_enabled: bool
             pickle.dump(params, f)
         print(f"model saved to {model_path}")
 
-    losses = {
-        "pg_loss": all_pg_loss,
-        "v_loss": all_v_loss,
-        "entropy_loss": all_entropy_loss,
-        "approx_kl": all_approx_kl,
-        "explained_var": all_explained_var,
-    }
-    return TrainResult(env_steps, episode_return, iteration_means(losses, args.num_iterations), training_time)
+    return results
 
 
 # region Evaluate

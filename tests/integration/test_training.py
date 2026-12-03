@@ -80,7 +80,9 @@ def test_training_and_rewards(cfg: dict, tmp_path: Path):
     args = Args.create(jax_device="cpu")
     model_path = tmp_path / f"{cfg['id']}_model_flax.ckpt"
 
-    train_result = train_fn(args=args, model_path=model_path, jax_device=args.jax_device, wandb_enabled=False)
+    (train_result,) = train_fn(
+        args=args, model_path=model_path, jax_device=args.jax_device, wandb_enabled=False
+    )
 
     assert model_path.exists(), "Model file was not saved."
     assert train_result.wall_time > 0

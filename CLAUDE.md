@@ -119,8 +119,8 @@ class DroneEnv(struct.PyTreeNode):
 ### 4.3 Calling convention (functional: the env is passed in and returned)
 
 ```python
-env, (obs, info) = env.reset(env, seed=42)                 # full reset
-env, (obs, info) = env.reset(env, mask=done)               # partial reset: only envs where mask is True
+env, (obs, info) = env.reset(env, seed=42)  # full reset
+env, (obs, info) = env.reset(env, mask=done)  # partial reset: only envs where mask is True
 env, (obs, reward, terminated, truncated, info) = env.step(env, action)
 ```
 
@@ -151,12 +151,12 @@ Wrappers are also `struct.PyTreeNode`s. The wrapped env lives in `base` (`pytree
 @struct.dataclass
 class MyWrapper(Wrapper):
     base: struct.PyTreeNode = struct.field(pytree_node=True)
-    some_state: Array = struct.field(pytree_node=True)      # the wrapper's own dynamic state (optional)
+    some_state: Array = struct.field(pytree_node=True)  # the wrapper's own dynamic state (optional)
     step: Callable = struct.field(pytree_node=False)
     reset: Callable = struct.field(pytree_node=False)
 
     @property
-    def single_observation_space(self): ...                 # override the property if the obs/action space changes
+    def single_observation_space(self): ...  # override the property if the obs/action space changes
 
     @classmethod
     def create(cls, base, coef: float = 0.1) -> "MyWrapper":
@@ -166,7 +166,7 @@ class MyWrapper(Wrapper):
 
         def _step(env, action):
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, action)
-            reward = reward - coef * ...                    # modify obs / reward / action
+            reward = reward - coef * ...  # modify obs / reward / action
             return env.replace(base=base_env), (obs, reward, terminated, truncated, info)
 
         return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))

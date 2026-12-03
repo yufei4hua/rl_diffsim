@@ -195,7 +195,7 @@ class DroneEnv(struct.PyTreeNode):
         # Build jittable functions
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.array(action, device=jax_device).reshape((num_envs, 1, -1))
+            return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _obs(data: SimData) -> dict[str, Array]:
             obs = {
@@ -215,14 +215,14 @@ class DroneEnv(struct.PyTreeNode):
         ) -> tuple["DroneEnv", tuple[dict[str, Array], dict]]:
             data = env.data
             if seed is not None:
-                rng_key = jax.device_put(jax.random.key(seed), jax_device)
+                rng_key = jax.random.key(seed)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
             data = sim._reset(data, sim.default_data, mask)
             steps = data.core.steps // (sim.freq // freq)
             return env.replace(data=data, steps=steps), (_obs(data), {})
 
         def _reward(data: SimData) -> Array:
-            return 0.0 * jp.ones((num_envs,), dtype=jp.float32, device=jax_device)
+            return jp.zeros((num_envs,), dtype=jp.float32)
 
         def _terminated(pos: Array) -> Array:
             return pos[:, 0, 2] < 0  # Terminate if the drone has crashed into the ground

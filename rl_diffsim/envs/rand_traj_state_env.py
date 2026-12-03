@@ -243,12 +243,12 @@ class RandTrajEnv(DroneEnv):
         # Build jittable functions
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.array(action, device=jax_device).reshape((num_envs, 1, -1))
+            return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
             action_clipped = jp.clip(action, low, high)
             action = action + jax.lax.stop_gradient(action_clipped - action)
-            return jp.array(action, device=jax_device).reshape((num_envs, 1, -1))
+            return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _obs(data: SimData) -> dict[str, Array]:
             steps = data.core.steps // (sim.freq // freq)  # (num_envs, 1)
@@ -273,7 +273,7 @@ class RandTrajEnv(DroneEnv):
         ) -> tuple["RandTrajEnv", tuple[dict[str, Array], dict]]:
             data = env.data
             if seed is not None:
-                rng_key = jax.device_put(jax.random.key(seed), jax_device)
+                rng_key = jax.random.key(seed)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
             data = sim._reset(data, sim.default_data, mask)
             steps = data.core.steps // (sim.freq // freq)

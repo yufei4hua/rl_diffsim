@@ -199,12 +199,12 @@ class ReachPosEnv(DroneEnv):
         # Build jittable functions
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.array(action, device=jax_device).reshape((num_envs, 1, -1))
+            return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
             action_clipped = jp.clip(action, low, high)
             action = action + jax.lax.stop_gradient(action_clipped - action)
-            return jp.array(action, device=jax_device).reshape((num_envs, 1, -1))
+            return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _obs(goal_pos: Array, data: SimData) -> dict[str, Array]:
             obs = {
@@ -232,7 +232,7 @@ class ReachPosEnv(DroneEnv):
         ) -> tuple["ReachPosEnv", tuple[dict[str, Array], dict]]:
             data = env.data
             if seed is not None:
-                rng_key = jax.device_put(jax.random.key(seed), jax_device)
+                rng_key = jax.random.key(seed)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
             # 1. re-sample goal position
             rng_key, subkey = jax.random.split(data.core.rng_key)

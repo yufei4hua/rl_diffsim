@@ -345,12 +345,12 @@ class DroneRaceEnv(DroneEnv):
         # region Action
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.array(action, device=jax_device).reshape((num_envs, num_drones, -1))
+            return jp.asarray(action).reshape((num_envs, num_drones, -1))
 
         def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
             action_clipped = jp.clip(action, low, high)
             action = action + jax.lax.stop_gradient(action_clipped - action)
-            return jp.array(action, device=jax_device).reshape((num_envs, num_drones, -1))
+            return jp.asarray(action).reshape((num_envs, num_drones, -1))
 
         def _apply_action(data: SimData, action: Array, control: Control, disturbances: dict) -> SimData:
             low, high = action_space.low, action_space.high
@@ -431,7 +431,7 @@ class DroneRaceEnv(DroneEnv):
             return obs
 
         def _reward(data: Sim, race_data: RaceData) -> Array:
-            return jp.zeros((num_envs,), dtype=jp.float32, device=jax_device)
+            return jp.zeros((num_envs,), dtype=jp.float32)
 
         def _terminated(race_data: RaceData) -> Array:
             return jp.any(race_data.disabled_drones, axis=-1)  # any drone crashed
@@ -498,7 +498,7 @@ class DroneRaceEnv(DroneEnv):
         ) -> tuple[DroneRaceEnv, tuple[dict, dict]]:
             data, mjx_data, race_data = env.data, env.mjx_data, env.race_data
             if seed is not None:
-                rng_key = jax.device_put(jax.random.key(seed), jax_device)
+                rng_key = jax.random.key(seed)
                 data = data.replace(core=data.core.replace(rng_key=rng_key))
             data, mjx_data, race_data = _reset_data(data, mjx_data, race_data, mask=mask)
             steps = data.core.steps // (sim.freq // freq)

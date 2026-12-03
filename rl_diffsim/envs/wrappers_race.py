@@ -208,7 +208,7 @@ class RaceWrapper(Wrapper):
 
         def _race_reward(
             env: RaceWrapper, data: SimData, mjx_data: Data, race_data: RaceData, obs: dict[str, Array]
-        ) -> Array:
+        ) -> tuple[RaceWrapper, Array]:
             """Compute race reward for rl training.
 
             Rewards terms:

@@ -135,12 +135,12 @@ def make_jitted_envs(num_envs: int, jax_device: str, args: Args, reset_rotor: bo
         device=jax_device,
         reset_rotor=reset_rotor,
         max_episode_time=5.0,
-        pos_min=jp.array(args.pos_min),
-        pos_max=jp.array(args.pos_max),
-        goal_pmin=jp.array(args.goal_pmin),
-        goal_pmax=jp.array(args.goal_pmax),
-        ang_vel_min=jp.array(args.ang_vel_min),
-        ang_vel_max=jp.array(args.ang_vel_max),
+        pos_min=args.pos_min,
+        pos_max=args.pos_max,
+        goal_pmin=args.goal_pmin,
+        goal_pmax=args.goal_pmax,
+        ang_vel_min=args.ang_vel_min,
+        ang_vel_max=args.ang_vel_max,
         vel_min=args.vel_min,
         vel_max=args.vel_max,
     )
@@ -245,7 +245,9 @@ def compute_gae(args: Args, data: RolloutData) -> RolloutData:
 
 # region PG
 @functools.partial(jax.jit, static_argnames=("args",))
-def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> float:
+def update_policy(
+    args: Args, agent: Agent, data: RolloutData, key: Array
+) -> tuple[tuple[Agent, Array], tuple[Array, ...]]:
     """Performs PPO updates. Returns losses."""
 
     # loss function

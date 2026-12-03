@@ -1,7 +1,7 @@
 """Drone Environment Implementation."""
 
 import functools
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 import crazyflow  # noqa: F401
 import flax.struct as struct
@@ -44,7 +44,7 @@ class RandTrajEnv(DroneEnv):
     trajectory_acc: Array = struct.field(pytree_node=False)
 
     # Non-jittable functions
-    def render(self, world: int = 0, **kwargs: dict) -> None:
+    def render(self, world: int = 0, **kwargs: dict) -> Any:
         """Override base class render to show random trajectory."""
         trajectories = np.array(self.trajectories)
         draw_line(

@@ -53,12 +53,12 @@ class ReachPosEnv(DroneEnv):
         sim_freq: int = 500,
         device: str = "cpu",
         reset_rotor: bool = False,
-        pos_min: Array = jp.array([-1.0, -1.0, 1.0]),
-        pos_max: Array = jp.array([1.0, 1.0, 2.0]),
-        goal_pmin: Array = jp.array([-1.0, -1.0, 0.5]),
-        goal_pmax: Array = jp.array([1.0, 1.0, 1.5]),
-        ang_vel_min: Array = jp.zeros(3),
-        ang_vel_max: Array = jp.zeros(3),
+        pos_min: tuple = (-1.0, -1.0, 1.0),
+        pos_max: tuple = (1.0, 1.0, 2.0),
+        goal_pmin: tuple = (-1.0, -1.0, 0.5),
+        goal_pmax: tuple = (1.0, 1.0, 1.5),
+        ang_vel_min: tuple = (0.0, 0.0, 0.0),
+        ang_vel_max: tuple = (0.0, 0.0, 0.0),
         vel_min: float = -1.0,
         vel_max: float = 1.0,
         reward_dist_coef: float = 2.0,
@@ -91,6 +91,10 @@ class ReachPosEnv(DroneEnv):
         Returns:
             An instance of ReachPosEnv with jittable functions and data.
         """
+        pos_min, pos_max, goal_pmin, goal_pmax, ang_vel_min, ang_vel_max = (
+            jp.asarray(x, dtype=jp.float32)
+            for x in (pos_min, pos_max, goal_pmin, goal_pmax, ang_vel_min, ang_vel_max)
+        )
         # Initialize the simulation
         jax_device = jax.devices(device)[0]
         sim = Sim(

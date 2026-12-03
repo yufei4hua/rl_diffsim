@@ -73,13 +73,13 @@ class Wrapper(struct.PyTreeNode):
         """Get the current step count for each environment."""
         return getattr(self.base, "steps")
 
-    def render(self, **kwargs: dict) -> None:
-        """Returns the render mode from the base vector environment."""
+    def render(self, **kwargs: dict) -> Any:
+        """Render the base environment."""
         return self.base.render(**kwargs)
 
     def close(self, **kwargs: Any) -> None:
         """Close all environments."""
-        return self.base.close(**kwargs)
+        self.base.close(**kwargs)
 
 
 # region AutoReset
@@ -318,7 +318,7 @@ class AngleReward(Wrapper):
         return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
-# region AngleReward
+# region AngleRewardV2
 class AngleRewardV2(Wrapper):
     """Wrapper to separately penalize tilt (roll+pitch) and yaw from upright orientation.
 
@@ -1134,7 +1134,7 @@ class RecordData(Wrapper):
         rmse = np.sqrt(np.mean(pos_err**2))
         return rmse
 
-    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: list = [0, 2]) -> plt.Figure:
+    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: tuple[int, int] = (0, 2)) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         actions = np.array(self._record_act)
         pos = np.array(self._record_pos)

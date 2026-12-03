@@ -24,6 +24,7 @@ from crazyflow.sim.visualize import draw_line, draw_points
 from drone_models.core import load_params
 
 # from rl_diffsim.bptt.bptt_agent_deterministic import Agent
+from rl_diffsim.checkpoint import load_checkpoint
 from rl_diffsim.control.controller import Controller
 from rl_diffsim.ppo.ppo_agent import Agent
 
@@ -77,16 +78,13 @@ class AttitudeRL(Controller):
         self.algo_name = "ppo"
         self.exp_name = "f8"
         model_path = Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_model.ckpt"
-        with open(model_path, "rb") as f:
-            import pickle
-
-            params = pickle.load(f)
-            hidden_size = params["actor"]["params"]["Dense_0"]["kernel"].shape[1]
-            num_layers = len(params["actor"]["params"].keys()) - 1
-            if "actor_logstd" in params["actor"]["params"].keys():
-                num_layers -= 1
-            obs_dim = params["actor"]["params"]["Dense_0"]["kernel"].shape[0]
-            act_dim = params["actor"]["params"][f"Dense_{num_layers}"]["kernel"].shape[1]
+        params = load_checkpoint(model_path)
+        hidden_size = params["actor"]["params"]["Dense_0"]["kernel"].shape[1]
+        num_layers = len(params["actor"]["params"].keys()) - 1
+        if "actor_logstd" in params["actor"]["params"].keys():
+            num_layers -= 1
+        obs_dim = params["actor"]["params"]["Dense_0"]["kernel"].shape[0]
+        act_dim = params["actor"]["params"][f"Dense_{num_layers}"]["kernel"].shape[1]
         agent = Agent.create(
             key=jax.random.PRNGKey(0), obs_dim=obs_dim, act_dim=act_dim, hidden_size=hidden_size
         )

@@ -124,11 +124,12 @@ class Args:
 
 # region MakeEnvs
 def make_jitted_envs(
-    num_envs: int = None,
+    num_envs: int,
     jax_device: str = "cpu",
+    *,
     total_timesteps: int = 0,
-    coefs: dict = {},
-    config: ConfigDict = ConfigDict(),
+    coefs: dict,
+    config: ConfigDict,
     check_contacts: bool = True,
     end_on_gate_bypass: bool = False,
 ) -> DroneRaceEnv:
@@ -193,7 +194,9 @@ class RolloutData:
 @functools.partial(jax.jit, static_argnames=("args",))
 def update_policy(
     envs: struct.PyTreeNode, args: Args, agent: Agent, next_obs: Array, sum_rewards: Array, key: Array
-) -> float:
+) -> tuple[
+    tuple[struct.PyTreeNode, Agent, Array], tuple[Array, Array, Array, tuple[RolloutData, Array, Array]]
+]:
     """SHAC policy updates."""
 
     def collect_rollout(
@@ -313,7 +316,9 @@ def compute_td_lambda(args: Args, data: RolloutData) -> RolloutData:
 
 # region Value Update
 @functools.partial(jax.jit, static_argnames=("args",))
-def update_value(args: Args, agent: Agent, data: RolloutData, key: Array) -> float:
+def update_value(
+    args: Args, agent: Agent, data: RolloutData, key: Array
+) -> tuple[tuple[Agent, Array], tuple[Array, Array]]:
     """SHAC value updates."""
 
     def value_loss_fn(

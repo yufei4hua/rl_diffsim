@@ -55,14 +55,13 @@ class Agent(struct.PyTreeNode):
         num_layers: int = 2,
         actor_lr: float | optax.Schedule = 3e-4,
         max_grad_norm: float | None = None,
-        init_logstd: Array = jp.array([-1.0, -1.0, -1.0, -1.0], dtype=jp.float32),
+        init_logstd: float = -1.0,
     ) -> "Agent":
         """Initialize the BPTT agent's actor network."""
         actor = ActorNet(hidden_size=hidden_size, act_dim=act_dim, num_layers=num_layers)
         dummy_obs = jp.zeros((1, obs_dim), dtype=jp.float32)
         actor_params = actor.init(key, dummy_obs)
-        init_logstd = jp.broadcast_to(init_logstd[None, :], (1, act_dim))
-        actor_params["params"]["actor_logstd"] = init_logstd
+        actor_params["params"]["actor_logstd"] = jp.full((1, act_dim), init_logstd, dtype=jp.float32)
         actor_tx = optax.adamw(learning_rate=actor_lr, eps=1e-5)
         if max_grad_norm is not None:
             actor_tx = optax.chain(optax.clip_by_global_norm(max_grad_norm), actor_tx)

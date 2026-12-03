@@ -93,9 +93,10 @@ class Args:
 
 # region MakeEnvs
 def make_jitted_envs(
-    num_envs: int = None,
+    num_envs: int,
     jax_device: str = "cpu",
-    coefs: dict = {},
+    *,
+    coefs: dict,
     reset_rotor: bool = False,
     reset_random: bool = False,
 ) -> FigureEightEnv:
@@ -148,7 +149,9 @@ class RolloutData:
 @functools.partial(jax.jit, static_argnames=("args",))
 def update_policy(
     envs: struct.PyTreeNode, args: Args, agent: Agent, next_obs: Array, sum_rewards: Array, key: Array
-) -> float:
+) -> tuple[
+    tuple[struct.PyTreeNode, Agent, Array], tuple[Array, Array, Array, tuple[RolloutData, Array, Array]]
+]:
     """BPTT policy updates."""
 
     def collect_rollout(

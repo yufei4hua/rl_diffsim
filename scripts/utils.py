@@ -197,7 +197,7 @@ class EvalRecorder:
         self._record_goal.append(goal)
         self._record_rpy.append(rpy)
 
-    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: list = [0, 2]) -> plt.Figure:
+    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: tuple[int, int] = (0, 2)) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         actions = np.array(self._record_act)
         pos = np.array(self._record_pos)

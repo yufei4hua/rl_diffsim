@@ -504,7 +504,7 @@ class DroneRaceEnv(DroneEnv):
             )
 
         # region Step
-        def _contacts(data: SimData, mjx_data: Data) -> Array:
+        def _contacts(data: SimData, mjx_data: Data) -> tuple[tuple[SimData, Data], Array]:
             # A pure contact detection function
             data, mjx_data = sync_sim2mjx(data, mjx_data, sim.mjx_model)
             contacts = mjx_data._impl.contact.dist < 0

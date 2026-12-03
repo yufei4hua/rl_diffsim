@@ -1,7 +1,7 @@
 """Drone Environment Implementation."""
 
 import functools
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 import flax.struct as struct
 import jax
@@ -38,7 +38,7 @@ class RandTrajEnv(DroneEnv):
     sample_offsets: Array = struct.field(pytree_node=False)
 
     # Non-jittable functions
-    def render(self, world: int = 0, **kwargs: dict) -> None:
+    def render(self, world: int = 0, **kwargs: dict) -> Any:
         """Override base class render to show random trajectory."""
         idx = jp.clip(self.steps + self.sample_offsets[None, ...], 0, self.trajectories[0].shape[0] - 1)
         next_trajectory = self.trajectories[jp.arange(self.trajectories.shape[0])[:, None], idx]

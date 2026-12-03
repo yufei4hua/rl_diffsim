@@ -125,11 +125,12 @@ class Args:
 
 # region MakeEnvs
 def make_jitted_envs(
-    num_envs: int = None,
+    num_envs: int,
     jax_device: str = "cpu",
+    *,
     total_timesteps: int = 0,
-    coefs: dict = {},
-    config: ConfigDict = ConfigDict(),
+    coefs: dict,
+    config: ConfigDict,
     check_contacts: bool = True,
     end_on_gate_bypass: bool = False,
 ) -> DroneRaceEnv:
@@ -259,7 +260,9 @@ def compute_gae(args: Args, data: RolloutData) -> RolloutData:
 
 # region PG
 @functools.partial(jax.jit, static_argnames=("args",))
-def update_policy(args: Args, agent: Agent, data: RolloutData, key: Array) -> float:
+def update_policy(
+    args: Args, agent: Agent, data: RolloutData, key: Array
+) -> tuple[tuple[Agent, Array], tuple[Array, ...]]:
     """Performs PPO updates. Returns losses."""
 
     # loss function

@@ -1035,6 +1035,8 @@ class RecordData(Wrapper):
     _record_pos: Array = struct.field(pytree_node=True)
     _record_goal: Array = struct.field(pytree_node=True)
     _record_rpy: Array = struct.field(pytree_node=True)
+    _sq_err_sum: Array = struct.field(pytree_node=True)
+    _err_count: Array = struct.field(pytree_node=True)
 
     step: Callable = struct.field(pytree_node=False)
     reset: Callable = struct.field(pytree_node=False)
@@ -1101,6 +1103,8 @@ class RecordData(Wrapper):
             act = action  # shape: (num_envs, act_dim)
             pos, goal, rpy = _extract_data(base_env)
 
+            sq_err = jp.sum((pos - goal) ** 2, axis=-1)
+
             # record data
             new_act = env._record_act.at[env.steps, ...].set(act)
             new_pos = env._record_pos.at[env.steps, ...].set(pos)
@@ -1113,6 +1117,8 @@ class RecordData(Wrapper):
                 _record_pos=new_pos,
                 _record_goal=new_goal,
                 _record_rpy=new_rpy,
+                _sq_err_sum=env._sq_err_sum + sq_err,
+                _err_count=env._err_count + 1,
             )
             return env, (obs, reward, terminated, truncated, info)
 
@@ -1122,17 +1128,15 @@ class RecordData(Wrapper):
             _record_pos=empty_pos,
             _record_goal=empty_goal,
             _record_rpy=empty_rpy,
+            _sq_err_sum=jp.zeros(num_envs, dtype=jp.float32),
+            _err_count=jp.zeros(num_envs, dtype=jp.int32),
             step=jax.jit(_step),
             reset=jax.jit(_reset),
         )
 
     def calc_rmse(self) -> float:
-        """Compute RMSE between recorded position and goal (return in meters)."""
-        pos = np.array(self._record_pos)  # shape: (T, num_envs, 3)
-        goal = np.array(self._record_goal)  # shape: (T, num_envs, 3)
-        pos_err = np.linalg.norm(pos - goal, axis=-1)  # shape: (T, num_envs)
-        rmse = np.sqrt(np.mean(pos_err**2))
-        return rmse
+        """RMSE between position and goal over all steps of all episodes since creation, in meters."""
+        return float(np.sqrt(np.sum(self._sq_err_sum) / max(int(np.sum(self._err_count)), 1)))
 
     def plot_eval(
         self, save_path: str | Path | None = None, traj_plane: tuple[int, int] = (0, 2)

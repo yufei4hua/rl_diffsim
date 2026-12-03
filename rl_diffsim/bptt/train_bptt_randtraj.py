@@ -318,7 +318,7 @@ def train_bptt(
         if args.log_grad_var:
             losses["actor_grad_var"] = grad_vars
         losses = iteration_means(losses, args.num_iterations)
-        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+        results.append(TrainResult(env_steps, episode_return, losses, training_time, total_steps))
 
     # Print, log and save the first seed
     p_losses, grad_norms, grad_vars, all_data = jax.tree.map(lambda x: x[0], outputs)

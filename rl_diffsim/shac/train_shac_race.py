@@ -516,7 +516,7 @@ def train_shac(
         if args.log_grad_var:
             losses["actor_grad_var"] = grad_vars
         losses = iteration_means(losses, args.num_iterations)
-        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+        results.append(TrainResult(env_steps, episode_return, losses, training_time, global_step))
 
     # Print, log and save the first seed
     p_losses, grad_norms, grad_vars, v_losses, explained_vars, all_data = jax.tree.map(

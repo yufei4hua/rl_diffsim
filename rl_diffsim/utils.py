@@ -30,12 +30,14 @@ class TrainResult:
         episode_return: Mean return of the episodes that ended at each of these steps, shape (n,).
         losses: Per-iteration training diagnostics, e.g. "p_loss" or "actor_grad_norm".
         wall_time: Training time in seconds, compilation excluded.
+        total_steps: Env steps (summed over all envs) taken in training.
     """
 
     env_steps: np.ndarray
     episode_return: np.ndarray
     losses: dict[str, np.ndarray]
     wall_time: float
+    total_steps: int
 
 
 @dataclass

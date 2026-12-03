@@ -547,7 +547,7 @@ def train_td3(
         losses = iteration_means(
             {"critic_loss": all_critic_loss, "actor_loss": all_actor_loss}, args.num_iterations
         )
-        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+        results.append(TrainResult(env_steps, episode_return, losses, training_time, int(np.size(dones))))
 
     # Print, log and save the first seed
     env_steps, episode_return = results[0].env_steps, results[0].episode_return

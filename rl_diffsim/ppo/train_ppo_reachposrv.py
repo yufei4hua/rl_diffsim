@@ -450,7 +450,7 @@ def train_ppo(
             "explained_var": all_explained_var,
         }
         losses = iteration_means(losses, args.num_iterations)
-        results.append(TrainResult(env_steps, episode_return, losses, training_time))
+        results.append(TrainResult(env_steps, episode_return, losses, training_time, total_steps))
 
     # Print, log and save the first seed
     all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var = jax.tree.map(

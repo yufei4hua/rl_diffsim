@@ -39,7 +39,8 @@ python rl_diffsim/bptt/train_bptt_race.py -t False -n 10 # skip training, evalua
 
 - Hyperparameters are not command-line arguments: edit the defaults of the `Args` dataclass at the top of the script (sweep scripts override them through `Args.create(**cfg)`).
 - Models are saved to `saves/{exp_name}_model.ckpt` by `save_checkpoint` in `rl_diffsim/utils.py`: a pickled `{"actor": params[, "critic": ...], "args": {...}, "env": {obs_layout, action_coefs, ...}}`, read back with `load_checkpoint`. The eval plot is saved next to the checkpoint as `{exp_name}_eval_plot.png` (`plot_eval(save_path)` only saves when given a path).
-- Multiple seeds: `Args.num_seeds`. The whole training function is `jax.vmap`ped and compiled once (no vmap for a single seed); the first seed is logged and saved. `scripts/compare.py` plots mean ± std of several algorithms.
+- Multiple seeds: `Args.num_seeds`. The whole training function is `jax.vmap`ped and compiled once (no vmap for a single seed); the first seed is logged and saved.
+- Benchmarks: `scripts/compare.py --task <task>` trains every algorithm of a task at several fractions of its env-step budget, each seed a separate single-seed run, evaluates every policy deterministically and writes `saves/compare_<task>.{png,md}` (eval return and position RMSE against env steps and wall-clock time). The algorithms of a task must agree on the task-defining `Args` fields listed in `TASKS[task]["fields"]` (reward coefficients, reset ranges, episode length); `compare.py` refuses to run otherwise.
 - `rl_diffsim/__init__.py` enables the persistent JAX compilation cache `./jax_cache` (relative to the working directory). Scripts print setup, compile and training time separately; the training time excludes compilation, so one run is enough for timing.
 - Device: `Args.jax_device` in each script, `"cpu"` or `"gpu"` (BPTT and SHAC default to cpu, PPO and TD3 to gpu).
 
@@ -74,7 +75,7 @@ rl_diffsim/
 scripts/
 ├── sim.py / deploy.py          # run env + controller from config*.toml in simulation / on real drones (ROS2 mocap)
 ├── export.py                   # export the Flax actor's Dense params to a C header (onboard inference)
-├── compare.py                  # train several algorithms over several seeds and plot comparison curves
+├── compare.py                  # benchmark: algorithms × budgets × seeds on one task, eval curves and table to saves/compare_<task>.*
 ├── utils.py                    # dynamic controller/env loading, Recorder plots
 └── config.toml, config_race.toml, config_race_lv2.toml   # track / sim / deployment configs
 tests/integration/
@@ -196,7 +197,7 @@ Each `train_<algo>_<task>.py` is a **self-contained single-file implementation**
    - `init_carry(seed)` creates the agent and resets the env, and is `jax.vmap`ped over `args.seed + jp.arange(num_seeds)`;
    - **the whole training loop is written as `train_fn` = `jax.lax.scan(train_iteration, carry, jp.arange(num_iterations))` and compiled ahead of time with `compile_over_seeds(train_fn, args.num_seeds, carry)`** (`rl_diffsim/utils.py`: `jax.jit(jax.vmap(...))` for several seeds; no vmap for a single seed, which saves tracing time and matches the un-vmapped numerics). Timing excludes compilation. The carry is `(envs, agent, key, next_obs, sum_rewards)`;
    - the scan stacks only the fields needed for logging (`log_data`), and wandb logging happens after training (no I/O inside jit);
-   - `save_checkpoint` saves the first seed; returns `list[TrainResult]` (one per seed).
+   - `save_checkpoint` saves the first seed; returns `list[TrainResult]` (one per seed, with the episode returns, losses, wall time and `total_steps`).
 6. **`# region Evaluate`**: `evaluate_<algo>(args, n_eval, model_path, render, plot)` with `num_envs=1` + `RecordData`, deterministic actions from `get_action_mean`, stepping in a Python loop; returns an `EvalResult` (`metrics` has `mean_rewards`, plus `pos_rmse_mm` for tracking tasks and `success_count` / `avg_lap_time_s` for racing).
 7. **`# region Main`**: `main(wandb_enabled=True, train=True, n_eval=1, render=False, plot=True)` + `fire.Fire(main)`.
 

@@ -156,16 +156,6 @@ The TD3 script also runs on the GPU by default.
 python rl_diffsim/td3/train_td3_reachposrv.py     # Rotor velocity interface
 ```
 
-### Comparing Algorithms
-
-Train several algorithms on one task over multiple seeds and plot return against env steps and wall-clock time:
-
-```bash
-python scripts/compare.py --task figure8 --num_seeds 4 --total_timesteps 300_000 --jax_device cpu
-```
-
-Tasks: `figure8`, `reachposrv`, `race`, `race_lv2`. The plot is saved to `saves/compare_<task>.png`.
-
 ### CL Arguments
 
 All training scripts support the following optional flags:

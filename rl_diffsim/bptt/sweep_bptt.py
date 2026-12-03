@@ -6,39 +6,14 @@ import numpy as np
 
 import wandb
 from rl_diffsim.bptt.train_bptt_figure8 import Args, evaluate_bptt, train_bptt
+from rl_diffsim.sweep_utils import unflatten_tuples
 
 
 # 1: Define objective/training function
 def train():
     """Train."""
     with wandb.init(project="rl_diffsim-BPTT-sweep") as run:
-        cfg = dict(run.config)
-        # Rebuild coefficient tuples from flattened sweep parameters if present
-        act_coefs = tuple(
-            cfg.pop(f"act_coefs_{i}") if f"act_coefs_{i}" in cfg else Args.act_coefs[i]
-            for i in range(len(Args.act_coefs))
-        )
-        d_act_coefs = tuple(
-            cfg.pop(f"d_act_coefs_{i}") if f"d_act_coefs_{i}" in cfg else Args.d_act_coefs[i]
-            for i in range(len(Args.d_act_coefs))
-        )
-        # gate_size = tuple(
-        #     cfg.pop(f"gate_size_{i}") if f"gate_size_{i}" in cfg else Args.gate_size[i]
-        #     for i in range(len(Args.gate_size))
-        # )
-        # gate_vel_coef = tuple(
-        #     cfg.pop(f"gate_vel_coef_{i}") if f"gate_vel_coef_{i}" in cfg else Args.gate_vel_coef[i]
-        #     for i in range(len(Args.gate_vel_coef))
-        # )
-        # contact_coef = tuple(
-        #     cfg.pop(f"contact_coef_{i}") if f"contact_coef_{i}" in cfg else Args.contact_coef[i]
-        #     for i in range(len(Args.contact_coef))
-        # )
-        cfg["act_coefs"] = act_coefs
-        cfg["d_act_coefs"] = d_act_coefs
-        # cfg["gate_size"] = gate_size
-        # cfg["gate_vel_coef"] = gate_vel_coef
-        # cfg["contact_coef"] = contact_coef
+        cfg = unflatten_tuples(dict(run.config), Args, tie={"act_coefs": (0, 1), "d_act_coefs": (0, 1)})
         args = Args.create(**cfg)
         model_path = Path(__file__).parents[2] / "saves/bptt_model_flax_sweep.ckpt"
         jax_device = args.jax_device
@@ -48,16 +23,6 @@ def train():
         training_time = train_result.wall_time
         # average over rewards curve: aiming at faster convergence
         mean_rewards = train_result.episode_return.mean()
-        # # score based on final performance
-        # _, success_count, episode_rewards, avg_lap_time = evaluate_bptt(
-        #     args=args, n_eval=20, model_path=model_path, render=False, plot=False
-        # )
-        # score = success_count - avg_lap_time * 5.0
-        # run.log({"score": score})
-        # run.log({"mean_rewards": mean_rewards})
-        # run.log({"final_reward": np.mean(episode_rewards)})
-        # run.log({"success_count": success_count})
-        # run.log({"avg_lap_time": avg_lap_time})
 
         eval_result = evaluate_bptt(args=args, n_eval=1, model_path=model_path, render=False)
         rmse_pos = eval_result.metrics["pos_rmse_mm"] / 1000
@@ -107,9 +72,10 @@ sweep_configuration = {
     },
 }
 
-# 3: Start the sweep
-sweep_id = wandb.sweep(
-    sweep=sweep_configuration, project=f"{Args().wandb_project_name}-sweep", entity="fresssack"
-)
+if __name__ == "__main__":
+    # 3: Start the sweep
+    sweep_id = wandb.sweep(
+        sweep=sweep_configuration, project=f"{Args().wandb_project_name}-sweep", entity="fresssack"
+    )
 
-wandb.agent(sweep_id, function=train, count=100)
+    wandb.agent(sweep_id, function=train, count=100)

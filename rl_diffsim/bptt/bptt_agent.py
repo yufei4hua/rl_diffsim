@@ -13,7 +13,7 @@ from jax import Array
 
 
 class ActorNet(nn.Module):
-    """Class defining the actor-critic model."""
+    """MLP policy network."""
 
     hidden_size: int = 64
     act_dim: int = 4
@@ -21,7 +21,7 @@ class ActorNet(nn.Module):
 
     @nn.compact
     def __call__(self, obs: Array) -> tuple[Array, Array]:
-        """Simple MLP model for actor-critic."""
+        """Map observations to actions in [-1, 1]."""
         # Actor mean
         x = obs
         for i in range(self.num_layers):
@@ -39,7 +39,7 @@ class ActorNet(nn.Module):
 
 
 class Agent(struct.PyTreeNode):
-    """SHAC agent class with actor and critic networks."""
+    """BPTT agent with an actor network."""
 
     actor_states: train_state.TrainState = struct.field(pytree_node=True)
     get_action_mean: Callable = struct.field(pytree_node=False)
@@ -57,7 +57,7 @@ class Agent(struct.PyTreeNode):
         max_grad_norm: float | None = None,
         init_logstd: Array = jp.array([-1.0, -1.0, -1.0, -1.0], dtype=jp.float32),
     ) -> "Agent":
-        """Initialize the SHAC agent's actor and critic networks."""
+        """Initialize the BPTT agent's actor network."""
         actor = ActorNet(hidden_size=hidden_size, act_dim=act_dim, num_layers=num_layers)
         dummy_obs = jp.zeros((1, obs_dim), dtype=jp.float32)
         actor_params = actor.init(key, dummy_obs)
@@ -68,7 +68,7 @@ class Agent(struct.PyTreeNode):
             actor_tx = optax.chain(optax.clip_by_global_norm(max_grad_norm), actor_tx)
         actor_states = train_state.TrainState.create(apply_fn=actor.apply, params=actor_params, tx=actor_tx)
 
-        # Build jittable actor and critic inference functions
+        # Build jittable actor inference functions
         def _get_action_sample(params: dict, obs: Array, key: Array) -> tuple[Array, Array]:
             """Get stochastic action sample for collecting rollout."""
             mean, logstd = actor.apply(params, obs)

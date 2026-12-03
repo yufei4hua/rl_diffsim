@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import wandb
+from rl_diffsim.sweep_utils import unflatten_tuples
 from rl_diffsim.td3.train_td3_reachposrv import Args, evaluate_td3, evaluate_td3_tracking, train_td3
 
 
@@ -24,25 +25,14 @@ def train():
         cfg["ang_vel_min"] = (-ang_vel_range,) * 3
         cfg["ang_vel_max"] = (ang_vel_range,) * 3
 
-        # Rebuild coefficient tuples from flattened sweep parameters if present
-        act_coefs = tuple(
-            cfg.pop(f"act_coefs_{i}") if f"act_coefs_{i}" in cfg else Args.act_coefs[i]
-            for i in range(len(Args.act_coefs))
-        )
-        d_act_coefs = tuple(
-            cfg.pop(f"d_act_coefs_{i}") if f"d_act_coefs_{i}" in cfg else Args.d_act_coefs[i]
-            for i in range(len(Args.d_act_coefs))
-        )
-        cfg["act_coefs"] = act_coefs
-        cfg["d_act_coefs"] = d_act_coefs
+        cfg = unflatten_tuples(cfg, Args, tie={"act_coefs": (0, 1, 2, 3), "d_act_coefs": (0, 1, 2, 3)})
 
         args = Args.create(**cfg)
         model_path = Path(__file__).parents[2] / "saves/td3_rprv_model_sweep.ckpt"
         jax_device = args.jax_device
 
-        train_result = train_td3(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)[
-            0
-        ]
+        results = train_td3(args=args, model_path=model_path, jax_device=jax_device, wandb_enabled=True)
+        train_result = results[0]
         training_time = train_result.wall_time
 
         # Average over rewards curve: aiming at faster convergence
@@ -110,9 +100,10 @@ sweep_configuration = {
     },
 }
 
-# 3: Start the sweep
-sweep_id = wandb.sweep(
-    sweep=sweep_configuration, project=f"{Args().wandb_project_name}-sweep", entity=Args().wandb_entity
-)
+if __name__ == "__main__":
+    # 3: Start the sweep
+    sweep_id = wandb.sweep(
+        sweep=sweep_configuration, project=f"{Args().wandb_project_name}-sweep", entity=Args().wandb_entity
+    )
 
-wandb.agent(sweep_id, function=train, count=150)
+    wandb.agent(sweep_id, function=train, count=150)

@@ -57,14 +57,23 @@ class DroneEnv(struct.PyTreeNode):
     allowing for efficient execution with JAX's JIT compilation. Pass env as an argument to jitted functions.
 
     Attributes:
-        num_envs: Number of parallel environments.
-        max_episode_steps: Maximum number of steps per episode.
-        obs_space: Observation space of the environment.
-        act_space: Action space of the environment.
-        reset_fn:  reset function.
-        step_fn:  step function.
-        obs_fn:  observation extraction function.
-        data: Simulation data structure.
+        sim: The crazyflow simulation, with reset and step pipelines customized in `create`.
+        num_envs: Number of parallel environments (simulation worlds).
+        max_episode_time: Episode length in seconds before truncation.
+        physics: Physics model of the simulation.
+        control: Control interface of the actions.
+        drone_model: Drone model of the simulation.
+        freq: Environment step frequency in Hz.
+        device: Device the simulation runs on.
+        single_action_space: Action space of one environment.
+        action_space: Batched action space.
+        single_observation_space: Observation space of one environment.
+        observation_space: Batched observation space.
+        n_substeps: Simulation steps per environment step.
+        data: Simulation state (dynamic).
+        steps: Environment steps since the last reset, shape (num_envs, 1) (dynamic).
+        reset: Jitted `reset(env, *, seed, options, mask) -> (env, (obs, info))`.
+        step: Jitted `step(env, action) -> (env, (obs, reward, terminated, truncated, info))`.
     """
 
     # Sim object for rendering

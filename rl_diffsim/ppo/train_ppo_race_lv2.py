@@ -118,15 +118,8 @@ class Args:
         batch_size = int(args.num_envs * args.num_steps)
         minibatch_size = int(batch_size // args.num_minibatches)
         num_iterations = args.total_timesteps // batch_size
-        act_coefs = (args.act_coefs[0],) * 2 + (0.0, args.act_coefs[3])
-        d_act_coefs = (args.d_act_coefs[0],) * 2 + (0.0, args.d_act_coefs[3])
         return replace(
-            args,
-            batch_size=batch_size,
-            minibatch_size=minibatch_size,
-            num_iterations=num_iterations,
-            act_coefs=act_coefs,
-            d_act_coefs=d_act_coefs,
+            args, batch_size=batch_size, minibatch_size=minibatch_size, num_iterations=num_iterations
         )
 
 
@@ -358,8 +351,8 @@ def train_ppo(
 ) -> list[TrainResult]:
     """Train.
 
-    JAX/Flax training: collect rollouts using the numpy env API, compute GAE in JAX,
-    and update policy/value via Flax TrainState and Optax.
+    Collect rollouts with the stochastic policy, compute GAE and update policy and value with the
+    clipped PPO objective. The whole training loop is one compiled lax.scan, vmapped over seeds.
     """
     # setup training
     if wandb_enabled and wandb.run is None:

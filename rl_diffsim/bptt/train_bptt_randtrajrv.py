@@ -89,15 +89,7 @@ class Args:
         args = Args(**kwargs)
         batch_size = int(args.num_envs * args.num_steps)
         num_iterations = args.total_timesteps // batch_size
-        act_coefs = (args.act_coefs[0],) * 4  # make sure all four coefficients are the same
-        d_act_coefs = (args.d_act_coefs[0],) * 4
-        return replace(
-            args,
-            batch_size=batch_size,
-            num_iterations=num_iterations,
-            act_coefs=act_coefs,
-            d_act_coefs=d_act_coefs,
-        )
+        return replace(args, batch_size=batch_size, num_iterations=num_iterations)
 
 
 # region MakeEnvs
@@ -144,10 +136,8 @@ class RolloutData:
     actions: Array
     rewards: Array
     dones: Array
-    values: Array
     sum_rewards: Array
     entropy: Array
-    returns: Array
     losses: Array
 
 
@@ -169,7 +159,6 @@ def update_policy(
             env, key, sum_rewards, discounts, obs = carry
             # 1. get action from policy
             (action, logprob, entropy), key = agent.get_action_sample(actor_params, obs, key)
-            value = 0.0  # No critic network
 
             # 2. step environment & compute stepwise loss
             env, (next_obs, reward, terminations, truncations, info) = env.step(env, action)
@@ -185,10 +174,8 @@ def update_policy(
                 actions=action,
                 rewards=reward,
                 dones=dones,
-                values=value,
                 sum_rewards=sum_rewards,
                 entropy=jp.mean(entropy),
-                returns=jp.zeros_like(reward),
                 losses=loss,
             )
 
@@ -234,8 +221,8 @@ def train_bptt(
 ) -> list[TrainResult]:
     """Train.
 
-    JAX/Flax training: collect rollouts using the numpy env API, compute GAE in JAX,
-    and update policy/value via Flax TrainState and Optax.
+    Backpropagate the discounted return of each short rollout through the differentiable env into
+    the policy. The whole training loop is one compiled lax.scan, vmapped over seeds.
     """
     # setup training
     if wandb_enabled and wandb.run is None:

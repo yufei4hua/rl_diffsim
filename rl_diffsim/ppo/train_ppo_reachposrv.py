@@ -117,15 +117,8 @@ class Args:
         batch_size = int(args.num_envs * args.num_steps)
         minibatch_size = int(batch_size // args.num_minibatches)
         num_iterations = args.total_timesteps // batch_size
-        act_coefs = (args.act_coefs[0],) * 4
-        d_act_coefs = (args.d_act_coefs[0],) * 4
         return replace(
-            args,
-            batch_size=batch_size,
-            minibatch_size=minibatch_size,
-            num_iterations=num_iterations,
-            act_coefs=act_coefs,
-            d_act_coefs=d_act_coefs,
+            args, batch_size=batch_size, minibatch_size=minibatch_size, num_iterations=num_iterations
         )
 
 

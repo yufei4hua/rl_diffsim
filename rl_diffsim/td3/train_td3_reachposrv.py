@@ -125,15 +125,7 @@ class Args:
         )
         rollout_batchsize = int(args.num_steps * args.num_envs)
         num_iterations = (args.total_timesteps - args.learning_starts) // rollout_batchsize
-        act_coefs = (args.act_coefs[0],) * 4  # make sure all four coefficients are the same
-        d_act_coefs = (args.d_act_coefs[0],) * 4
-        return replace(
-            args,
-            rollout_batchsize=rollout_batchsize,
-            num_iterations=num_iterations,
-            act_coefs=act_coefs,
-            d_act_coefs=d_act_coefs,
-        )
+        return replace(args, rollout_batchsize=rollout_batchsize, num_iterations=num_iterations)
 
 
 # region MakeEnvs

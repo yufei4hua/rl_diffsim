@@ -12,10 +12,8 @@ The environment is designed to be configurable, supporting:
 * Disturbance modeling for realistic flight conditions
 * Vectorized execution for parallel training
 
-This module is primarily used as a base for the higher-level environments in
-:mod:`~lsy_drone_racing.envs.drone_race` and :mod:`~lsy_drone_racing.envs.multi_drone_race`,
-which provide Gymnasium-compatible interfaces for reinforcement learning, MPC and other control
-techniques.
+`RaceWrapper` in :mod:`rl_diffsim.envs.wrappers_race` adds the racing observations, rewards and
+curriculum used for training.
 """
 
 from __future__ import annotations
@@ -178,9 +176,12 @@ class DroneRaceEnv(DroneEnv):
     This environment simulates a drone racing scenario where a single drone navigates through a
     series of gates in a predefined track. It supports various configuration options for
     randomization, disturbances, and physics models.
-    """
 
-    # Constant parameters
+    Attributes:
+        mjx_data: MuJoCo MJX data used for gate and obstacle contacts (dynamic).
+        race_data: Gates, obstacles and per-drone race progress (dynamic), see `RaceData`.
+        See DroneEnv for the shared attributes.
+    """
 
     # Racing data
     mjx_data: Data = struct.field(pytree_node=True)
@@ -345,11 +346,6 @@ class DroneRaceEnv(DroneEnv):
         # region Action
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.asarray(action).reshape((num_envs, num_drones, -1))
-
-        def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
-            action_clipped = jp.clip(action, low, high)
-            action = action + jax.lax.stop_gradient(action_clipped - action)
             return jp.asarray(action).reshape((num_envs, num_drones, -1))
 
         def _apply_action(data: SimData, action: Array, control: Control, disturbances: dict) -> SimData:

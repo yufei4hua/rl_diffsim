@@ -32,14 +32,10 @@ class RandTrajEnv(DroneEnv):
     allowing for efficient execution with JAX's JIT compilation. Pass env as an argument to jitted functions.
 
     Attributes:
-        num_envs: Number of parallel environments.
-        max_episode_steps: Maximum number of steps per episode.
-        obs_space: Observation space of the random trajectory environment.
-        act_space: Action space of the random trajectory environment.
-        reset_fn:  reset function.
-        step_fn:  step function.
-        obs_fn:  observation extraction function.
-        data: Simulation data structure.
+        trajectories: Reference positions, shape (num_envs, n_steps, 3).
+        trajectory_vel: Reference velocities, same shape.
+        trajectory_acc: Reference accelerations, same shape.
+        See DroneEnv for the shared attributes.
     """
 
     # Random trajectory parameters
@@ -183,25 +179,6 @@ class RandTrajEnv(DroneEnv):
         )
         n_substeps = sim.freq // freq
 
-        # # Create a random trajectory based on spline interpolation
-        # n_steps = int(np.ceil(trajectory_time * freq))
-        # t = np.linspace(0, trajectory_time, n_steps)
-        # # Random control points
-        # scale = np.array([0.7, 0.7, 0.5])
-        # waypoints = np.random.uniform(-1, 1, size=(sim.n_worlds, num_waypoints, 3)) * scale
-        # waypoints[:, 0, :] = np.zeros(3)  # set start point to [0, 0, 0]
-        # waypoints[:, -1, :] = np.zeros(3)  # set end point to [0, 0, 0]
-        # waypoints = waypoints + np.array([0, 0, 2])  # shift up in z direction
-        # spline = scipy.interpolate.CubicSpline(
-        #     np.linspace(0, trajectory_time, num_waypoints), waypoints, axis=1
-        # )
-        # trajectories = spline(t)  # (n_worlds, n_steps, 3)
-        # trajectories = jp.array(trajectories, dtype=jp.float32)
-        # trajectory_vel = spline(t, 1)  # First derivative (velocity)
-        # trajectory_vel = jp.array(trajectory_vel, dtype=jp.float32)
-        # trajectory_acc = spline(t, 2)  # Second derivative (acceleration)
-        # trajectory_acc = jp.array(trajectory_acc, dtype=jp.float32)
-
         # Create the figure eight trajectory
         n_steps = int(jp.ceil(trajectory_time * freq).item())
         t = jp.linspace(0, 2 * jp.pi, n_steps)
@@ -243,11 +220,6 @@ class RandTrajEnv(DroneEnv):
         # Build jittable functions
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.asarray(action).reshape((num_envs, 1, -1))
-
-        def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
-            action_clipped = jp.clip(action, low, high)
-            action = action + jax.lax.stop_gradient(action_clipped - action)
             return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _obs(data: SimData) -> dict[str, Array]:

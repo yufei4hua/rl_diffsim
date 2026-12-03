@@ -114,15 +114,11 @@ class Args:
         batch_size = int(args.num_envs * args.num_steps)
         num_iterations = args.total_timesteps // batch_size
         assert batch_size % args.num_minibatches == 0, "batch_size must be divisible by num_minibatches"
-        act_coefs = (args.act_coefs[0],) * 2 + (0.0, args.act_coefs[3])
-        d_act_coefs = (args.d_act_coefs[0],) * 2 + (0.0, args.d_act_coefs[3])
         return replace(
             args,
             batch_size=batch_size,
             minibatch_size=batch_size // args.num_minibatches,
             num_iterations=num_iterations,
-            act_coefs=act_coefs,
-            d_act_coefs=d_act_coefs,
         )
 
 
@@ -372,8 +368,8 @@ def train_shac(
 ) -> list[TrainResult]:
     """Train.
 
-    JAX/Flax training: collect rollouts using the numpy env API, compute GAE in JAX,
-    and update policy/value via Flax TrainState and Optax.
+    Update the policy with short-horizon BPTT that bootstraps with the critic, and fit the critic to
+    TD-lambda returns. The whole training loop is one compiled lax.scan, vmapped over seeds.
     """
     # setup training
     if wandb_enabled and wandb.run is None:

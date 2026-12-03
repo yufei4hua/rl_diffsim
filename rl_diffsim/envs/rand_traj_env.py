@@ -28,14 +28,9 @@ class RandTrajEnv(DroneEnv):
     allowing for efficient execution with JAX's JIT compilation. Pass env as an argument to jitted functions.
 
     Attributes:
-        num_envs: Number of parallel environments.
-        max_episode_steps: Maximum number of steps per episode.
-        obs_space: Observation space of the random trajectory environment.
-        act_space: Action space of the random trajectory environment.
-        reset_fn:  reset function.
-        step_fn:  step function.
-        obs_fn:  observation extraction function.
-        data: Simulation data structure.
+        trajectories: Random reference trajectories, shape (num_envs, n_steps, 3).
+        sample_offsets: Step offsets of the trajectory samples in the observation.
+        See DroneEnv for the shared attributes.
     """
 
     # Random trajectory parameters
@@ -220,11 +215,6 @@ class RandTrajEnv(DroneEnv):
         # Build jittable functions
         def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
             action = jp.clip(action, low, high)
-            return jp.asarray(action).reshape((num_envs, 1, -1))
-
-        def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
-            action_clipped = jp.clip(action, low, high)
-            action = action + jax.lax.stop_gradient(action_clipped - action)
             return jp.asarray(action).reshape((num_envs, 1, -1))
 
         def _aux_obs(

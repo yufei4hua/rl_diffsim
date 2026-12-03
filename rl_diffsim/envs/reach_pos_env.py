@@ -27,14 +27,8 @@ class ReachPosEnv(DroneEnv):
     allowing for efficient execution with JAX's JIT compilation. Pass env as an argument to jitted functions.
 
     Attributes:
-        num_envs: Number of parallel environments.
-        max_episode_steps: Maximum number of steps per episode.
-        obs_space: Observation space of the figure-eight environment.
-        act_space: Action space of the figure-eight environment.
-        reset_fn:  reset function.
-        step_fn:  step function.
-        obs_fn:  observation extraction function.
-        data: Simulation data structure.
+        goal_pos: Goal position of each environment, shape (num_envs, 3) (dynamic).
+        See DroneEnv for the shared attributes.
     """
 
     # Reach position specific attributes
@@ -197,10 +191,6 @@ class ReachPosEnv(DroneEnv):
         observation_space = batch_space(single_observation_space, sim.n_worlds)
 
         # Build jittable functions
-        def _sanitize_action(action: Array, low: Array, high: Array) -> Array:
-            action = jp.clip(action, low, high)
-            return jp.asarray(action).reshape((num_envs, 1, -1))
-
         def _sanitize_action_STE(action: Array, low: Array, high: Array) -> Array:
             action_clipped = jp.clip(action, low, high)
             action = action + jax.lax.stop_gradient(action_clipped - action)

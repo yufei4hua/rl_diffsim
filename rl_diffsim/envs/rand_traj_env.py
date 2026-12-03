@@ -78,6 +78,7 @@ class RandTrajEnv(DroneEnv):
         samples_dt: float = 0.1,
         reset_rotor: bool = False,
         reset_randomization: Callable[[SimData, Array], SimData] | None = None,
+        trajectory_seed: int | None = None,
     ) -> "RandTrajEnv":
         """Create a jittable drone environment without render support.
 
@@ -97,6 +98,7 @@ class RandTrajEnv(DroneEnv):
             reset_rotor: Whether to reset rotor speeds on environment reset.
             reset_randomization: A function that randomizes the initial state of the simulation. If
                 None, the default randomization for pos and vel is used.
+            trajectory_seed: Seed for sampling the random trajectories. None draws fresh ones.
 
         Returns:
             An instance of RandTrajEnv with jittable functions and data.
@@ -192,7 +194,8 @@ class RandTrajEnv(DroneEnv):
         t = np.linspace(0, trajectory_time, n_steps)
         # Random control points
         scale = np.array([0.7, 0.7, 0.5])
-        waypoints = np.random.uniform(-1, 1, size=(sim.n_worlds, num_waypoints, 3)) * scale
+        rng = np.random.default_rng(trajectory_seed)
+        waypoints = rng.uniform(-1, 1, size=(sim.n_worlds, num_waypoints, 3)) * scale
         waypoints[:, 0, :] = np.zeros(3)  # set start point to [0, 0, 0]
         waypoints[:, -1, :] = np.zeros(3)  # set end point to [0, 0, 0]
         waypoints = waypoints + np.array([0, 0, 2])  # shift up in z direction

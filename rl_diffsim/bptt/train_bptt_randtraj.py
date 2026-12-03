@@ -90,6 +90,7 @@ def make_jitted_envs(
     coefs: dict = {},
     reset_rotor: bool = False,
     reset_random: bool = False,
+    trajectory_seed: int | None = None,
 ) -> RandTrajEnv:
     """Make environments for training RL policy."""
     env: RandTrajEnv = RandTrajEnv.create(
@@ -101,6 +102,7 @@ def make_jitted_envs(
         device=jax_device,
         reset_rotor=reset_rotor,
         reset_randomization=None if reset_random else lambda data, mask: data,
+        trajectory_seed=trajectory_seed,
     )
 
     env = NormalizeActions.create(env)
@@ -218,7 +220,12 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
     # make envs
     r_coefs = {"rpy_coef": args.rpy_coef, "act_coefs": args.act_coefs, "d_act_coefs": args.d_act_coefs}
     envs = make_jitted_envs(
-        num_envs=args.num_envs, jax_device=jax_device, coefs=r_coefs, reset_rotor=True, reset_random=True
+        num_envs=args.num_envs,
+        jax_device=jax_device,
+        coefs=r_coefs,
+        reset_rotor=True,
+        reset_random=True,
+        trajectory_seed=args.seed,
     )
     envs = AutoReset.create(envs)
 
@@ -331,7 +338,14 @@ def evaluate_bptt(
     `n_eval` episodes with deterministic actions.
     """
     r_coefs = {"rpy_coef": args.rpy_coef, "act_coefs": args.act_coefs, "d_act_coefs": args.d_act_coefs}
-    eval_env = make_jitted_envs(num_envs=n_eval, jax_device=args.jax_device, coefs=r_coefs, reset_rotor=True)
+    # Evaluate on trajectories not seen in training
+    eval_env = make_jitted_envs(
+        num_envs=n_eval,
+        jax_device=args.jax_device,
+        coefs=r_coefs,
+        reset_rotor=True,
+        trajectory_seed=args.seed + 1,
+    )
     eval_env = RecordData.create(eval_env)
 
     agent = Agent.create(

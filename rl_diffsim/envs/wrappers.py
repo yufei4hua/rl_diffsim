@@ -11,7 +11,7 @@ import jax.numpy as jp
 import matplotlib
 import numpy as np
 from gymnasium import spaces
-from gymnasium.spaces import flatten_space
+from gymnasium.spaces import flatdim, flatten_space
 from gymnasium.vector.utils import batch_space
 from jax import Array
 from jax.scipy.spatial.transform import Rotation as R
@@ -21,7 +21,6 @@ import matplotlib.pyplot as plt
 
 
 # region Base
-@struct.dataclass
 class Wrapper(struct.PyTreeNode):
     """Base class for jittable wrappers that delegates common metadata to the wrapped base.
 
@@ -30,6 +29,14 @@ class Wrapper(struct.PyTreeNode):
     """
 
     base: struct.PyTreeNode = struct.field(pytree_node=True)
+
+    @staticmethod
+    def passthrough_reset(
+        env: "Wrapper", *, seed: int | None = None, options: dict | None = None, mask: Array | None = None
+    ) -> tuple["Wrapper", tuple[Any, Any]]:
+        """Reset the wrapped env and pass its observation through, for wrappers without reset logic."""
+        base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
+        return env.replace(base=base_env), (obs, info)
 
     @property
     def single_observation_space(self) -> spaces.Space:
@@ -76,7 +83,6 @@ class Wrapper(struct.PyTreeNode):
 
 
 # region AutoReset
-@struct.dataclass
 class AutoReset(Wrapper):
     """Same-step autoreset for training. Must be the outermost wrapper.
 
@@ -94,16 +100,6 @@ class AutoReset(Wrapper):
     def create(cls, base: struct.PyTreeNode) -> "AutoReset":
         """Create an AutoReset around `base`."""
 
-        def _reset(
-            env: "AutoReset",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["AutoReset", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            return env.replace(base=base_env), (obs, info)
-
         def _step(env: "AutoReset", action: Array) -> tuple["AutoReset", tuple[Any, ...]]:
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, action)
             done = terminated | truncated
@@ -114,11 +110,10 @@ class AutoReset(Wrapper):
             info = {**info, "final_obs": obs}
             return env.replace(base=base_env), (next_obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region ActionTransform
-@struct.dataclass
 class ActionTransform(Wrapper):
     """Wrapper that interprets policy orientation output as normalized rot_vec."""
 
@@ -171,22 +166,10 @@ class ActionTransform(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        def _reset(
-            env: "ActionTransform",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["ActionTransform", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region NormAct
-@struct.dataclass
 class NormalizeActions(Wrapper):
     """Wrapper that exposes actions in [-1, 1] and rescales them to the simulator range.
 
@@ -254,17 +237,6 @@ class NormalizeActions(Wrapper):
             k2 = jp.where(is_monotonic, k2, k2_fixed)
         action_coefs = tuple(tuple(float(v) for v in k) for k in (k0, k1, k2))
 
-        def _reset(
-            env: "NormalizeActions",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["NormalizeActions", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _step(env: "NormalizeActions", actions: Array) -> tuple["NormalizeActions", tuple[Any, ...]]:
             # actions are expected in [-1, 1]; clip and rescale to simulator range
             # actions = jp.clip(actions, -1.0, 1.0)
@@ -273,11 +245,12 @@ class NormalizeActions(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, action_coefs=action_coefs, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(
+            base=base, action_coefs=action_coefs, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset)
+        )
 
 
 # region ZeroYaw
-@struct.dataclass
 class ZeroYaw(Wrapper):
     """Wrapper to set yaw output to zero."""
 
@@ -297,13 +270,6 @@ class ZeroYaw(Wrapper):
             ZeroYaw: A configured wrapper with jitted step/reset.
         """
 
-        def _reset(
-            env: "ZeroYaw", *, seed: int | None = None, options: dict | None = None, mask: Array | None = None
-        ) -> tuple["ZeroYaw", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _step(env: "ZeroYaw", actions: Array) -> tuple["ZeroYaw", tuple[Any, ...]]:
             actions = actions.at[..., 2].set(0.0)
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, actions)
@@ -311,11 +277,10 @@ class ZeroYaw(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region AngleReward
-@struct.dataclass
 class AngleReward(Wrapper):
     """Wrapper to penalize orientation in the reward."""
 
@@ -336,17 +301,6 @@ class AngleReward(Wrapper):
             AngleReward: A configured wrapper with jitted step/reset.
         """
 
-        def _reset(
-            env: "AngleReward",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["AngleReward", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _reward(reward: Array, observations: dict[str, Array]) -> Array:
             """Additional angular rewards."""
             # apply rpy penalty
@@ -361,11 +315,10 @@ class AngleReward(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region AngleReward
-@struct.dataclass
 class AngleRewardV2(Wrapper):
     """Wrapper to separately penalize tilt (roll+pitch) and yaw from upright orientation.
 
@@ -399,17 +352,6 @@ class AngleRewardV2(Wrapper):
             AngleRewardV2: A configured wrapper with jitted step/reset.
         """
 
-        def reset(
-            env: AngleRewardV2,
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple[AngleRewardV2, tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _reward(reward: Array, observations: dict[str, Array]) -> Array:
             """Differentiable tilt and yaw penalties using quaternion components directly."""
             quat = observations["quat"]  # (num_envs, 4) in [qx, qy, qz, qw] convention
@@ -421,17 +363,16 @@ class AngleRewardV2(Wrapper):
             yaw = 2.0 * qz**2 / (qz**2 + qw**2 + 1e-6)
             return reward - tilt_weight * tilt - yaw_weight * yaw
 
-        def step(env: AngleRewardV2, actions: Array) -> tuple[AngleRewardV2, tuple[Any, ...]]:
+        def _step(env: AngleRewardV2, actions: Array) -> tuple[AngleRewardV2, tuple[Any, ...]]:
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, actions)
             reward = _reward(reward, obs)
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=step, reset=reset)
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region ActionNoise
-@struct.dataclass
 class ActionNoise(Wrapper):
     """Wrapper to apply random disturbances on action.
 
@@ -500,7 +441,6 @@ class ActionNoise(Wrapper):
 
 
 # region ActionPenalty
-@struct.dataclass
 class ActionPenalty(Wrapper):
     """Wrapper to apply action penalty and augment observations with last_action."""
 
@@ -599,7 +539,6 @@ class ActionPenalty(Wrapper):
 
 
 # region PrivilegedCriticObs
-@struct.dataclass
 class PrivilegedCriticObs(Wrapper):
     """Wrapper for asymmetric actor-critic with privileged observations for TD3.
 
@@ -655,7 +594,6 @@ class PrivilegedCriticObs(Wrapper):
 
 
 # region CollectObsStatistics
-@struct.dataclass
 class CollectObsStatistics(Wrapper):
     """Wrapper to collect observation statistics from a single rollout.
 
@@ -679,17 +617,6 @@ class CollectObsStatistics(Wrapper):
         obs_sumsq = jp.zeros(obs_shape, dtype=jp.float64)
         count = jp.zeros((), dtype=jp.float64)
 
-        def _reset(
-            env: "CollectObsStatistics",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["CollectObsStatistics", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _step(
             env: "CollectObsStatistics", action: Array
         ) -> tuple["CollectObsStatistics", tuple[Any, ...]]:
@@ -710,7 +637,7 @@ class CollectObsStatistics(Wrapper):
             obs_sumsq=obs_sumsq,
             count=count,
             step=jax.jit(_step),
-            reset=jax.jit(_reset),
+            reset=jax.jit(cls.passthrough_reset),
         )
 
     def report_statistics(self) -> tuple[Array, Array]:
@@ -720,7 +647,10 @@ class CollectObsStatistics(Wrapper):
         std = jp.sqrt(var + 1e-8)
 
         # Get original dict observation space from FlattenJaxObservation's base
-        orig_obs_space = self.base.base.base.single_observation_space
+        layer = self.base
+        while not isinstance(layer, FlattenJaxObservation):
+            layer = layer.base
+        orig_obs_space = layer.base.single_observation_space
         sorted_keys = sorted(orig_obs_space.spaces.keys())
 
         print(f"Collected {int(self.count)} samples")
@@ -740,7 +670,6 @@ class CollectObsStatistics(Wrapper):
 
 
 # region NormalizeObs
-@struct.dataclass
 class NormalizeObs(Wrapper):
     """Wrapper to normalize flattened observations with mean and scale.
 
@@ -795,7 +724,6 @@ class NormalizeObs(Wrapper):
 
 
 # region StackObs
-@struct.dataclass
 class StackObs(Wrapper):
     """Wrapper to stack history observations.
 
@@ -805,7 +733,7 @@ class StackObs(Wrapper):
 
     base: struct.PyTreeNode = struct.field(pytree_node=True)
     n_obs: int = struct.field(pytree_node=False)
-    prev_obs: Array = struct.field(pytree_node=True)  # (num_envs, n_obs, 13)
+    prev_obs: Array = struct.field(pytree_node=True)  # (num_envs, n_obs, basic obs dim)
 
     step: Callable = struct.field(pytree_node=False)
     reset: Callable = struct.field(pytree_node=False)
@@ -814,7 +742,8 @@ class StackObs(Wrapper):
     def single_observation_space(self) -> spaces.Space:
         """Base single_observation_space augmented with `prev_obs`."""
         spec = {k: v for k, v in self.base.single_observation_space.items()}
-        spec["prev_obs"] = spaces.Box(low=-np.inf, high=np.inf, shape=(13 * self.n_obs,), dtype=np.float32)
+        size = self.n_obs * self.prev_obs.shape[-1]
+        spec["prev_obs"] = spaces.Box(low=-np.inf, high=np.inf, shape=(size,), dtype=np.float32)
         return spaces.Dict(spec)
 
     @property
@@ -836,17 +765,18 @@ class StackObs(Wrapper):
         if n_obs < 1:
             raise ValueError(f"StackObs requires n_obs >= 1, got {n_obs}.")
 
-        prev_obs = jp.zeros((base.num_envs, n_obs, 13), dtype=jp.float32)
+        basic_keys = ("pos", "quat", "vel", "ang_vel")
+        basic_dim = sum(flatdim(base.single_observation_space[k]) for k in basic_keys)
+        prev_obs = jp.zeros((base.num_envs, n_obs, basic_dim), dtype=jp.float32)
 
         def _basic_obs(obs: dict[str, Array]) -> Array:
-            """Extract the 13D basic observation [pos, quat, vel, ang_vel]."""
-            basic_keys = ("pos", "quat", "vel", "ang_vel")
+            """Extract the basic observation [pos, quat, vel, ang_vel]."""
             return jp.concatenate([jp.reshape(obs[k], (obs[k].shape[0], -1)) for k in basic_keys], axis=-1)
 
         @jax.jit
         def _update_prev_obs(prev_obs: Array, obs: dict[str, Array]) -> Array:
             """Roll history and write current basic obs into the last slot."""
-            basic = _basic_obs(obs)  # (num_envs, 13)
+            basic = _basic_obs(obs)  # (num_envs, basic_dim)
             prev_obs = jp.roll(prev_obs, shift=1, axis=1)
             prev_obs = prev_obs.at[:, 0, :].set(basic)
             return prev_obs
@@ -859,7 +789,7 @@ class StackObs(Wrapper):
             mask: Array | None = None,
         ) -> tuple["StackObs", tuple[Any, Any]]:
             base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            basic = _basic_obs(obs)  # (num_envs, 13)
+            basic = _basic_obs(obs)  # (num_envs, basic_dim)
             prev_obs = jp.broadcast_to(basic[:, None, :], env.prev_obs.shape)
             if mask is not None:
                 prev_obs = jp.where(mask[:, None, None], prev_obs, env.prev_obs)
@@ -880,7 +810,6 @@ class StackObs(Wrapper):
 
 
 # region StopLargeAngVel
-@struct.dataclass
 class StopLargeAngVel(Wrapper):
     """Wrapper to terminate episodes when angular velocity exceeds a threshold.
 
@@ -906,17 +835,6 @@ class StopLargeAngVel(Wrapper):
             StopLargeAngVel: Configured wrapper instance.
         """
 
-        def _reset(
-            env: "StopLargeAngVel",
-            *,
-            seed: int | None = None,
-            options: dict | None = None,
-            mask: Array | None = None,
-        ) -> tuple["StopLargeAngVel", tuple[Any, Any]]:
-            base_env, (obs, info) = env.base.reset(env.base, seed=seed, options=options, mask=mask)
-            env = env.replace(base=base_env)
-            return env, (obs, info)
-
         def _step(env: "StopLargeAngVel", actions: Array) -> tuple["StopLargeAngVel", tuple[Any, ...]]:
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, actions)
 
@@ -928,7 +846,7 @@ class StopLargeAngVel(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(cls.passthrough_reset))
 
 
 # region QuatToMatrixObs
@@ -965,7 +883,7 @@ class QuatToMatrixObs(Wrapper):
             QuatToMatrixObs: Configured wrapper instance.
         """
 
-        def reset(
+        def _reset(
             env: QuatToMatrixObs,
             *,
             seed: int | None = None,
@@ -977,17 +895,16 @@ class QuatToMatrixObs(Wrapper):
             env = env.replace(base=base_env)
             return env, (obs, info)
 
-        def step(env: QuatToMatrixObs, action: Array) -> tuple[QuatToMatrixObs, tuple[Any, ...]]:
+        def _step(env: QuatToMatrixObs, action: Array) -> tuple[QuatToMatrixObs, tuple[Any, ...]]:
             base_env, (obs, reward, terminated, truncated, info) = env.base.step(env.base, action)
             obs["rot_mat"] = R.from_quat(obs.pop("quat")).as_matrix()
             env = env.replace(base=base_env)
             return env, (obs, reward, terminated, truncated, info)
 
-        return cls(base=base, step=step, reset=reset)
+        return cls(base=base, step=jax.jit(_step), reset=jax.jit(_reset))
 
 
 # region FlattenObs
-@struct.dataclass
 class FlattenJaxObservation(Wrapper):
     """Wrapper to flatten dict observations into a single array."""
 
@@ -1044,7 +961,6 @@ class FlattenJaxObservation(Wrapper):
 
 
 # region ObsNoise
-@struct.dataclass
 class ObsNoise(Wrapper):
     """Wrapper to add Gaussian noise to observations.
 
@@ -1110,7 +1026,6 @@ class ObsNoise(Wrapper):
 
 
 # region RecordData
-@struct.dataclass
 class RecordData(Wrapper):
     """Wrapper that records debugging data."""
 

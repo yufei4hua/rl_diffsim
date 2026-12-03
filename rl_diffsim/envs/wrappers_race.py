@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 
 # region RaceWrapper
-@struct.dataclass
 class RaceWrapper(Wrapper):
     """Constructs race-specific observations and rewards.
 
@@ -330,7 +329,6 @@ class RaceWrapper(Wrapper):
 
 
 # region RecordRaceData
-@struct.dataclass
 class RecordRaceData(Wrapper):
     """Wrapper that records debugging data."""
 

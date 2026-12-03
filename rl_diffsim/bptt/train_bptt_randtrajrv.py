@@ -13,9 +13,9 @@ import jax
 import jax.numpy as jp
 import numpy as np
 import optax
+import wandb
 from jax import Array
 
-import wandb
 from rl_diffsim.bptt.bptt_agent import Agent
 from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.rand_traj_state_env import RandTrajEnv

@@ -13,10 +13,10 @@ import jax
 import jax.numpy as jp
 import numpy as np
 import optax
+import wandb
 from jax import Array
 from ml_collections import ConfigDict
 
-import wandb
 from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.race_utils import load_config

@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import numpy as np
-
 import wandb
+
 from rl_diffsim.ppo.train_ppo_race import Args, evaluate_ppo, train_ppo
 from rl_diffsim.sweep_utils import unflatten_tuples
 

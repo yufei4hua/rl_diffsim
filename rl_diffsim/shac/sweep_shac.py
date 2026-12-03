@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import numpy as np
-
 import wandb
+
 from rl_diffsim.shac.train_shac_race import Args, evaluate_shac, train_shac
 from rl_diffsim.sweep_utils import unflatten_tuples
 

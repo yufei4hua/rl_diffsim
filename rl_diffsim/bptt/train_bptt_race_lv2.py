@@ -328,12 +328,12 @@ def train_bptt(args: Args, model_path: Path, jax_device: str, wandb_enabled: boo
 
         # Stack only the fields used for logging, full rollouts grow with total_timesteps
         log_data = {
-            # Return carry and metrics for logging
             "sum_rewards": data.sum_rewards,
             "dones": data.dones,
             "entropy": data.entropy,
             "gates_passed": data.gates_passed,
         }
+        # Return carry and metrics for logging
         return (envs, agent, key, next_obs, sum_rewards), (p_loss, grad_norm, grad_var, log_data)
 
     # Compile the whole training loop ahead of time to exclude compilation from the timing

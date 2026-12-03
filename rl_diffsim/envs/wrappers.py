@@ -241,11 +241,11 @@ class NormalizeActions(Wrapper):
             k0 = neutral
             k1 = (high - low) / 2.0
             k2 = (high + low - 2.0 * neutral) / 2.0
-            # Ensure monotonicity (sacrifice further boundary)
+            # Ensure monotonicity (sacrifice further boundary): put the vertex at the closer bound
             is_monotonic = jp.abs(k1) >= 2.0 * jp.abs(k2)
-            k2_fix_high = (neutral - low) / 2.0
+            k2_fix_high = neutral - low
             k1_fix_high = 2.0 * k2_fix_high
-            k2_fix_low = (neutral - high) / 2.0
+            k2_fix_low = neutral - high
             k1_fix_low = -2.0 * k2_fix_low
             k1_fixed = jp.where(k2 > 0, k1_fix_high, k1_fix_low)
             k2_fixed = jp.where(k2 > 0, k2_fix_high, k2_fix_low)

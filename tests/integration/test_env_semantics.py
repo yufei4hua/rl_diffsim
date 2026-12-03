@@ -97,9 +97,10 @@ def test_normalize_actions_quadratic():
 
 
 def test_normalize_actions_quadratic_keeps_monotonic_when_neutral_is_off_center():
-    """A neutral level near a bound still maps 0 to neutral and keeps the mapping monotonic."""
-    low, high, neutral = [0.0], [1.0], [0.1]
+    """A neutral level near a bound maps 0 to neutral and the closer bound exactly, and stays monotonic."""
+    low, high, neutral = [0.0, 0.0], [1.0, 1.0], [0.1, 0.9]
     env = NormalizeActions.create(ActionRecorder.create(low, high), neutral=jp.array(neutral))
-    raw = np.asarray(normalized_to_raw(env, jp.linspace(-1.0, 1.0, 101)[:, None]))[:, 0]
-    np.testing.assert_allclose(raw[50], neutral[0], atol=1e-6)
-    assert np.all(np.diff(raw) >= 0)
+    raw = np.asarray(normalized_to_raw(env, jp.linspace(-1.0, 1.0, 101)[:, None].repeat(2, axis=1)))
+    np.testing.assert_allclose(raw[50], neutral, atol=1e-6)
+    np.testing.assert_allclose([raw[0, 0], raw[-1, 1]], [low[0], high[1]], atol=1e-6)
+    assert np.all(np.diff(raw, axis=0) >= 0)

@@ -29,6 +29,7 @@ from rl_diffsim.envs.wrappers import (
 )
 from rl_diffsim.envs.wrappers_race import RaceWrapper, RecordRaceData
 from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
+from rl_diffsim.seeds import compile_over_seeds
 from rl_diffsim.shac.shac_agent import Agent
 
 
@@ -480,7 +481,7 @@ def train_shac(
         return jax.lax.scan(training_step, carry, length=args.num_iterations)
 
     start_compile_time = time.time()
-    train_fn = jax.jit(jax.vmap(train_fn)).lower(carry).compile()
+    train_fn = compile_over_seeds(train_fn, args.num_seeds, carry)
     print("JAX compile took {:.5f} s".format(time.time() - start_compile_time))
 
     # start the game

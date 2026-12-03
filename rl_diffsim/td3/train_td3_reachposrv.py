@@ -35,6 +35,7 @@ from rl_diffsim.envs.wrappers import (
     RecordData,
 )
 from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
+from rl_diffsim.seeds import compile_over_seeds
 from rl_diffsim.td3.td3_agent import TD3Agent
 
 
@@ -513,7 +514,7 @@ def train_td3(
     # Compile the whole training ahead of time to exclude compilation from the timing
     print("JIT compiling... ", end="", flush=True)
     compile_start = time.time()
-    train_fn = jax.jit(jax.vmap(train_fn)).lower(*carry).compile()
+    train_fn = compile_over_seeds(train_fn, args.num_seeds, *carry)
     print(f"done ({time.time() - compile_start:.2f}s)")
 
     # Training

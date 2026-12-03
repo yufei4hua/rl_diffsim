@@ -29,6 +29,7 @@ from rl_diffsim.envs.wrappers import (
     RecordData,
 )
 from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
+from rl_diffsim.seeds import compile_over_seeds
 
 
 # region Arguments
@@ -282,7 +283,7 @@ def train_bptt(
         return jax.lax.scan(train_iteration, carry, length=args.num_iterations)
 
     start_compile_time = time.time()
-    train_fn = jax.jit(jax.vmap(train_fn)).lower(carry).compile()
+    train_fn = compile_over_seeds(train_fn, args.num_seeds, carry)
     print("JAX compile took {:.5f} s".format(time.time() - start_compile_time))
 
     # start the game

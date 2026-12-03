@@ -57,6 +57,14 @@ TRAIN_CONFIGS = [
         "min_reward": 600.0,
         "race": True,
     },
+    {
+        "id": "td3_rprv",
+        "module": "rl_diffsim.td3.train_td3_reachposrv",
+        "train_fn": "train_td3",
+        "eval_fn": "evaluate_td3",
+        # Multithreaded XLA:CPU is not bit-reproducible, and TD3 ends at either ~270 or ~530
+        "min_reward": 200.0,
+    },
 ]
 
 

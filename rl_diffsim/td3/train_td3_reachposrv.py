@@ -20,7 +20,6 @@ import optax
 import wandb
 from jax import Array
 
-from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 from rl_diffsim.envs.wrappers import (
@@ -34,9 +33,16 @@ from rl_diffsim.envs.wrappers import (
     QuatToMatrixObs,
     RecordData,
 )
-from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
-from rl_diffsim.seeds import compile_over_seeds
 from rl_diffsim.td3.td3_agent import TD3Agent
+from rl_diffsim.utils import (
+    EvalResult,
+    TrainResult,
+    compile_over_seeds,
+    episode_returns,
+    iteration_means,
+    load_checkpoint,
+    save_checkpoint,
+)
 
 
 # region Arguments

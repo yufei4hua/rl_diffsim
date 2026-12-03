@@ -23,10 +23,11 @@ os.environ["SCIPY_ARRAY_API"] = "1"
 from crazyflow.sim.visualize import draw_line, draw_points
 from drone_models.core import load_params
 
-# from rl_diffsim.bptt.bptt_agent_deterministic import Agent
-from rl_diffsim.checkpoint import load_checkpoint
 from rl_diffsim.control.controller import Controller
 from rl_diffsim.ppo.ppo_agent import Agent
+
+# from rl_diffsim.bptt.bptt_agent_deterministic import Agent
+from rl_diffsim.utils import load_checkpoint
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

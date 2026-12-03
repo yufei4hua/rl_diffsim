@@ -6,7 +6,7 @@ import numpy as np
 import wandb
 
 from rl_diffsim.shac.train_shac_race import Args, evaluate_shac, train_shac
-from rl_diffsim.sweep_utils import unflatten_tuples
+from rl_diffsim.utils import unflatten_tuples
 
 
 # 1: Define objective/training function

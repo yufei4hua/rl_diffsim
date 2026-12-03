@@ -4,8 +4,8 @@ from pathlib import Path
 
 import wandb
 
-from rl_diffsim.sweep_utils import unflatten_tuples
 from rl_diffsim.td3.train_td3_reachposrv import Args, evaluate_td3, evaluate_td3_tracking, train_td3
+from rl_diffsim.utils import unflatten_tuples
 
 
 # 1: Define objective/training function

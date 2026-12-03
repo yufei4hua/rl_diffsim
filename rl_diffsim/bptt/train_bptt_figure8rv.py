@@ -17,7 +17,6 @@ import wandb
 from jax import Array
 
 from rl_diffsim.bptt.bptt_agent import Agent
-from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
 from rl_diffsim.envs.wrappers import (
     ActionPenalty,
@@ -27,8 +26,15 @@ from rl_diffsim.envs.wrappers import (
     NormalizeActions,
     RecordData,
 )
-from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
-from rl_diffsim.seeds import compile_over_seeds
+from rl_diffsim.utils import (
+    EvalResult,
+    TrainResult,
+    compile_over_seeds,
+    episode_returns,
+    iteration_means,
+    load_checkpoint,
+    save_checkpoint,
+)
 
 
 # region Arguments

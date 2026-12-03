@@ -18,7 +18,6 @@ from jax import Array
 from ml_collections import ConfigDict
 
 from rl_diffsim.bptt.bptt_agent import Agent
-from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
 from rl_diffsim.envs.race_utils import load_config
 from rl_diffsim.envs.wrappers import (
@@ -29,8 +28,15 @@ from rl_diffsim.envs.wrappers import (
     ZeroYaw,
 )
 from rl_diffsim.envs.wrappers_race import RaceWrapper, RecordRaceData
-from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
-from rl_diffsim.seeds import compile_over_seeds
+from rl_diffsim.utils import (
+    EvalResult,
+    TrainResult,
+    compile_over_seeds,
+    episode_returns,
+    iteration_means,
+    load_checkpoint,
+    save_checkpoint,
+)
 
 
 # region Arguments

@@ -6,7 +6,7 @@ import numpy as np
 import wandb
 
 from rl_diffsim.bptt.train_bptt_figure8 import Args, evaluate_bptt, train_bptt
-from rl_diffsim.sweep_utils import unflatten_tuples
+from rl_diffsim.utils import unflatten_tuples
 
 
 # 1: Define objective/training function

@@ -11,10 +11,10 @@ import numpy as np
 from gymnasium import spaces
 from jax import Array
 
-from rl_diffsim.checkpoint import describe_env, load_checkpoint, save_checkpoint, scale_actions
 from rl_diffsim.envs.figure_8_env import FigureEightEnv
 from rl_diffsim.envs.reach_pos_env import ReachPosEnv
 from rl_diffsim.envs.wrappers import ActionPenalty, AutoReset, FlattenJaxObservation, NormalizeActions
+from rl_diffsim.utils import describe_env, load_checkpoint, save_checkpoint, scale_actions
 
 NUM_ENVS = 2
 FREQ = 50

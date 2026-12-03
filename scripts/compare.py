@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 if TYPE_CHECKING:
-    from rl_diffsim.results import TrainResult
+    from rl_diffsim.utils import TrainResult
 
 TASKS = {
     "figure8": {"bptt": "rl_diffsim.bptt.train_bptt_figure8", "ppo": "rl_diffsim.ppo.train_ppo_figure8"},

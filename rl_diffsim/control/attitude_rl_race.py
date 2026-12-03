@@ -24,10 +24,10 @@ from crazyflow.sim.visualize import draw_line, draw_points
 from drone_models.core import load_params
 
 from rl_diffsim.bptt.bptt_agent import Agent as BPTTAgent
-from rl_diffsim.checkpoint import load_checkpoint
 from rl_diffsim.control.controller import Controller
 from rl_diffsim.ppo.ppo_agent import Agent as PPOAgent
 from rl_diffsim.shac.shac_agent import Agent as SHACAgent
+from rl_diffsim.utils import load_checkpoint
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

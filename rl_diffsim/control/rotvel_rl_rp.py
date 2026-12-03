@@ -26,11 +26,11 @@ from crazyflow.sim.visualize import draw_line, draw_points
 from drone_controllers.mellinger.params import ForceTorqueParams
 from drone_models.core import load_params
 
-from rl_diffsim.checkpoint import load_checkpoint, scale_actions
 from rl_diffsim.control.controller import Controller
 
 # from rl_diffsim.bptt.bptt_agent import Agent
 from rl_diffsim.td3.td3_agent import TD3Agent as Agent
+from rl_diffsim.utils import load_checkpoint, scale_actions
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

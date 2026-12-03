@@ -17,7 +17,6 @@ import wandb
 from jax import Array
 
 from rl_diffsim.bptt.bptt_agent_deterministic import Agent
-from rl_diffsim.checkpoint import load_checkpoint, save_checkpoint
 from rl_diffsim.envs.rand_traj_env import RandTrajEnv
 from rl_diffsim.envs.wrappers import (
     ActionPenalty,
@@ -27,8 +26,15 @@ from rl_diffsim.envs.wrappers import (
     RecordData,
     ZeroYaw,
 )
-from rl_diffsim.results import EvalResult, TrainResult, episode_returns, iteration_means
-from rl_diffsim.seeds import compile_over_seeds
+from rl_diffsim.utils import (
+    EvalResult,
+    TrainResult,
+    compile_over_seeds,
+    episode_returns,
+    iteration_means,
+    load_checkpoint,
+    save_checkpoint,
+)
 
 
 # region Arguments

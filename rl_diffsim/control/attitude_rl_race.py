@@ -232,4 +232,6 @@ class AttitudeRL(Controller):
     def episode_callback(self):
         """Reset the integral error."""
         self._tick = 0
-        self.race_recorder.plot_eval(save_path=f"{self.algo_name}_{self.exp_name}_deploy_plot.png")
+        self.race_recorder.plot_eval(
+            save_path=Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_deploy_plot.png"
+        )

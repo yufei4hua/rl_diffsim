@@ -607,7 +607,11 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
             f"Collision cost: {episode_reward:.2f}, Gates passed: {np.max(gates_passed)},",
             f"Lap time: {steps / config.env.freq:.2f} s",
         )
-        fig = eval_env.plot_eval(save_path=f"{args.exp_name}_eval_plot.png") if plot else None
+        fig = (
+            eval_env.plot_eval(save_path=Path(model_path).parent / f"{args.exp_name}_eval_plot.png")
+            if plot
+            else None
+        )
 
     success_count = np.sum(success_mask)
     episode_lengths = np.array(episode_lengths)

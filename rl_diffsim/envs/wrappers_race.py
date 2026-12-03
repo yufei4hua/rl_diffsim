@@ -432,7 +432,7 @@ class RecordRaceData(Wrapper):
         rmse = np.sqrt(np.mean(pos_err**2))
         return rmse
 
-    def plot_eval(self, save_path: str = "race_eval_plot.png") -> plt.Figure:
+    def plot_eval(self, save_path: str | Path | None = None) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         episode_length = self.steps[0, 0]
         actions = np.array(self._record_act)[:episode_length]
@@ -519,7 +519,9 @@ class RecordRaceData(Wrapper):
         cbar_xz = fig.colorbar(line_xz, ax=axes[5], fraction=0.046, pad=0.04)
         cbar_xz.set_label("Velocity (m/s)", rotation=270, labelpad=15)
 
-        fig.savefig(Path(__file__).parents[2] / "saves" / save_path, bbox_inches="tight")
+        if save_path is not None:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(save_path, bbox_inches="tight")
 
         return fig
 

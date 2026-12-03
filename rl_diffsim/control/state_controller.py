@@ -11,6 +11,7 @@ At each time step, the controller computes the next desired position by evaluati
 
 from __future__ import annotations  # Python 3.10 type hints
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -150,5 +151,6 @@ class StateController(Controller):
         """Reset the internal state."""
         self._tick = 0
         self.eval_recorder.plot_eval(
-            save_path=f"{self.algo_name}_{self.exp_name}_deploy_plot.png", traj_plane=[0, 1]
+            save_path=Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_deploy_plot.png",
+            traj_plane=(0, 1),
         )

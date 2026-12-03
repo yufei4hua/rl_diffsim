@@ -197,7 +197,9 @@ class EvalRecorder:
         self._record_goal.append(goal)
         self._record_rpy.append(rpy)
 
-    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: tuple[int, int] = (0, 2)) -> plt.Figure:
+    def plot_eval(
+        self, save_path: str | Path | None = None, traj_plane: tuple[int, int] = (0, 2)
+    ) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         actions = np.array(self._record_act)
         pos = np.array(self._record_pos)
@@ -265,7 +267,9 @@ class EvalRecorder:
         axes[11].axis("equal")
 
         plt.tight_layout()
-        plt.savefig(Path(__file__).parents[1] / "saves" / save_path)  # TODO: nicer way to get root path
+        if save_path is not None:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(save_path)
 
         return fig
 
@@ -321,7 +325,7 @@ class RaceRecorder:
         self.gates = gates
         self.obstacles = obstacles
 
-    def plot_eval(self, save_path: str = "race_eval_plot.png") -> plt.Figure:
+    def plot_eval(self, save_path: str | Path | None = None) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         actions = np.array(self._record_act)
         pos = np.array(self._record_pos)
@@ -401,6 +405,8 @@ class RaceRecorder:
         cbar_xz = fig.colorbar(line_xz, ax=axes[5], fraction=0.046, pad=0.04)
         cbar_xz.set_label("Velocity (m/s)", rotation=270, labelpad=15)
 
-        fig.savefig(Path(__file__).parents[1] / "saves" / save_path, bbox_inches="tight")
+        if save_path is not None:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(save_path, bbox_inches="tight")
 
         return fig

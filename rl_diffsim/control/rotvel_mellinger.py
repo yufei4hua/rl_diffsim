@@ -11,6 +11,7 @@ Note that the trajectory uses pre-defined waypoints instead of dynamically gener
 from __future__ import annotations  # Python 3.10 type hints
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import jax
@@ -213,4 +214,6 @@ class MellingerController(Controller):
     def episode_callback(self):
         """Reset the integral error."""
         self._tick = 0
-        self.eval_recorder.plot_eval(save_path=f"{self.algo_name}_{self.exp_name}_deploy_plot.png")
+        self.eval_recorder.plot_eval(
+            save_path=Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_deploy_plot.png"
+        )

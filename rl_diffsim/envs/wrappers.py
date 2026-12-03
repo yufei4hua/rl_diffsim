@@ -1134,7 +1134,9 @@ class RecordData(Wrapper):
         rmse = np.sqrt(np.mean(pos_err**2))
         return rmse
 
-    def plot_eval(self, save_path: str = "eval_plot.png", traj_plane: tuple[int, int] = (0, 2)) -> plt.Figure:
+    def plot_eval(
+        self, save_path: str | Path | None = None, traj_plane: tuple[int, int] = (0, 2)
+    ) -> plt.Figure:
         """Plot recorded traces and save to `save_path`."""
         actions = np.array(self._record_act)
         pos = np.array(self._record_pos)
@@ -1202,7 +1204,9 @@ class RecordData(Wrapper):
         axes[11].axis("equal")
 
         plt.tight_layout()
-        plt.savefig(Path(__file__).parents[2] / "saves" / save_path)  # TODO: nicer way to get root path
+        if save_path is not None:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(save_path)
 
         return fig
 

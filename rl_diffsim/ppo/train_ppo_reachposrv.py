@@ -532,7 +532,11 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
         episode_lengths.append(steps)
         print(f"Episode {ep + 1}/{n_eval}: reward={episode_reward:.2f}, length={steps}")
 
-    fig = eval_env.plot_eval(save_path=f"{args.exp_name}_eval_plot.png") if plot else None
+    fig = (
+        eval_env.plot_eval(save_path=Path(model_path).parent / f"{args.exp_name}_eval_plot.png")
+        if plot
+        else None
+    )
     rmse_pos = eval_env.calc_rmse()
 
     print(f"Eval Mean Reward: {np.mean(episode_rewards):.2f}, RMSE: {rmse_pos * 1000:.3f} mm")

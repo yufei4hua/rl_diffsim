@@ -257,5 +257,6 @@ class RotvelRL(Controller):
         """Reset the integral error."""
         self._tick = 0
         self.eval_recorder.plot_eval(
-            save_path=f"{self.algo_name}_{self.exp_name}_deploy_plot.png", traj_plane=[0, 1]
+            save_path=Path(__file__).parents[2] / f"saves/{self.algo_name}_{self.exp_name}_deploy_plot.png",
+            traj_plane=(0, 1),
         )

@@ -58,7 +58,7 @@ class Args:
     """the entity (team) of wandb's project"""
 
     # Algorithm specific arguments
-    total_timesteps: int = 300_000
+    total_timesteps: int = 600_000
     """total timesteps of the experiments"""
     num_envs: int = 32
     """the number of parallel game environments"""
@@ -70,7 +70,7 @@ class Args:
     """Toggle learning rate annealing for policy networks"""
     anneal_critic_lr: bool = True
     """Toggle learning rate annealing for value networks"""
-    actor_lr: float = 8e-3
+    actor_lr: float = 1.6e-2
     """the learning rate of the actor optimizer"""
     max_grad_norm: float | None = 1.0
     """the maximum global norm of the actor gradient (None disables clipping)"""
@@ -99,17 +99,17 @@ class Args:
 
     # Wrapper settings
     min_vel: float = 0.7
-    max_vel: float = 3.6
+    max_vel: float = 2.665
     cont_floor_safe_dist: float = 0.05
-    cont_gate_safe_dist: float = 0.15
+    cont_gate_safe_dist: float = 0.147
     cont_obst_safe_dist: float = 0.22
     gate_size: float = 0.3
-    gate_pos_coef: float = 1.5
-    gate_vel_coef: tuple = (3.6, 2.4)
+    gate_pos_coef: float = 1.934
+    gate_vel_coef: tuple = (2.603, 1.77)
     gate_pass_coef: float = 64.0
     gate_pass_pos_coef: float = 25.0
     gate_pass_vel_coef: float = 30.0
-    contact_coef: tuple = (8.0, 80.0)
+    contact_coef: tuple = (19.38, 115.258)
     act_coefs: tuple = (0.3, 0.3, 0.0, 0.1)
     d_act_coefs: tuple = (0.6, 0.6, 0.0, 0.3)
     """reward coefficients for training"""

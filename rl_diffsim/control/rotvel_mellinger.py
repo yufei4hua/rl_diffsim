@@ -21,10 +21,10 @@ from scipy.spatial.transform import Rotation as R
 
 os.environ["SCIPY_ARRAY_API"] = "1"
 from crazyflow.control import Control
-from crazyflow.sim import Physics, Sim
+from crazyflow.control import load_params as load_controller_params
+from crazyflow.dynamics import Dynamics, load_params
+from crazyflow.sim import Sim
 from crazyflow.sim.sim import build_control_fns, increment_steps
-from drone_controllers.mellinger.params import ForceTorqueParams
-from drone_models.core import load_params
 
 from rl_diffsim.control.controller import Controller
 
@@ -64,10 +64,10 @@ class MellingerController(Controller):
         self.drone_mass = self.drone_params["mass"]  # alternatively from sim.drone_mass
         self.thrust_min = self.drone_params["thrust_min"] * 4  # min total thrust
         self.thrust_max = self.drone_params["thrust_max"] * 4  # max total thrust
-        params = ForceTorqueParams.load(config.env.drone_model)
+        params = load_controller_params("mellinger", config.env.drone_model)["core"]
         self.rotor_vel_min, self.rotor_vel_max = (
-            np.sqrt(params.thrust_min / params.rpm2thrust[2]),
-            np.sqrt(params.thrust_max / params.rpm2thrust[2]),
+            np.sqrt(params["thrust_min"] / params["rpm2thrust"][2]),
+            np.sqrt(params["thrust_max"] / params["rpm2thrust"][2]),
         )
 
         # # Set trajectory parameters
@@ -94,8 +94,8 @@ class MellingerController(Controller):
         foo_sim = Sim(
             n_worlds=1,
             n_drones=1,
-            drone_model=config.env.drone_model,
-            physics=Physics.first_principles,
+            drone=config.env.drone_model,
+            dynamics=Dynamics.first_principles,
             control=Control.state,
             device="cpu",
             freq=self.freq,
@@ -104,7 +104,9 @@ class MellingerController(Controller):
             force_torque_freq=self.force_torque_freq,
         )  # Initialize sim data for controllers
         self.data = foo_sim.data
-        self.control_pipeline = build_control_fns(Control.state, Physics.first_principles)
+        self.control_pipeline = tuple(
+            fn for _, fn in build_control_fns(Control.state, Dynamics.first_principles)
+        )
         self.control_pipeline += (increment_steps,)
         self._ros_connector = _ros_connector
 
@@ -157,10 +159,8 @@ class MellingerController(Controller):
         ang_vel = info.get("obs", obs).get("ang_vel", ang_vel)  # override with onboard sensor data
         states = states.replace(pos=pos, quat=quat, vel=vel, ang_vel=ang_vel)
         # 2. Set desired position command
-        cmd = jp.broadcast_to(
-            jp.concatenate([jp.array(des_pos, dtype=jp.float32), jp.zeros(10, dtype=jp.float32)]),
-            self.data.controls.state.cmd.shape,
-        )
+        cmd = jp.zeros(16, dtype=jp.float32).at[:3].set(des_pos).at[12].set(1.0)  # identity quat
+        cmd = jp.broadcast_to(cmd, self.data.controls.state.cmd.shape)
         controls = controls.replace(state=controls.state.replace(staged_cmd=cmd))
         self.data = self.data.replace(states=states, controls=controls)
         # 3. Step controllers

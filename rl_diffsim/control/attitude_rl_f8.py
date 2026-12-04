@@ -20,8 +20,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 os.environ["SCIPY_ARRAY_API"] = "1"
+from crazyflow.dynamics import load_params
 from crazyflow.sim.visualize import draw_line, draw_points
-from drone_models.core import load_params
 
 from rl_diffsim.control.controller import Controller
 from rl_diffsim.ppo.ppo_agent import Agent

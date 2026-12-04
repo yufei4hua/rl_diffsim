@@ -22,9 +22,9 @@ from jax import Array
 from scipy.spatial.transform import Rotation as R
 
 os.environ["SCIPY_ARRAY_API"] = "1"
+from crazyflow.control import load_params as load_controller_params
+from crazyflow.dynamics import load_params
 from crazyflow.sim.visualize import draw_line, draw_points
-from drone_controllers.mellinger.params import ForceTorqueParams
-from drone_models.core import load_params
 
 from rl_diffsim.control.controller import Controller
 
@@ -58,10 +58,10 @@ class RotvelRL(Controller):
         self.drone_mass = drone_params["mass"]  # alternatively from sim.drone_mass
         self.thrust_min = drone_params["thrust_min"] * 4  # min total thrust
         self.thrust_max = drone_params["thrust_max"] * 4  # max total thrust
-        params = ForceTorqueParams.load(config.env.drone_model)
+        params = load_controller_params("mellinger", config.env.drone_model)["core"]
         self.rotor_vel_min, self.rotor_vel_max = (
-            np.sqrt(params.thrust_min / params.rpm2thrust[2]),
-            np.sqrt(params.thrust_max / params.rpm2thrust[2]),
+            np.sqrt(params["thrust_min"] / params["rpm2thrust"][2]),
+            np.sqrt(params["thrust_max"] / params["rpm2thrust"][2]),
         )
         self.rotor_vel_neutral = 18967.0
 

@@ -14,7 +14,7 @@ import math
 from typing import TYPE_CHECKING
 
 import numpy as np
-from drone_models.core import load_params
+from crazyflow.dynamics import load_params
 from scipy.spatial.transform import Rotation as R
 
 from rl_diffsim.control import Controller

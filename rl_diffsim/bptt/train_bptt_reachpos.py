@@ -216,7 +216,7 @@ def update_policy(
     )
 
     agent = agent.replace(actor_states=agent.actor_states.apply_gradients(grads=g_actor))
-    return (envs, agent, key), (p_loss, optax.global_norm(g_actor), grad_var, (data, next_obs, sum_rewards))
+    return (envs, agent, key), (p_loss, optax.tree.norm(g_actor), grad_var, (data, next_obs, sum_rewards))
 
 
 # region Train

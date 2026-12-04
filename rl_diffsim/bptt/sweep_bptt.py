@@ -70,10 +70,11 @@ sweep_configuration = {
 }
 
 if __name__ == "__main__":
-    # 3: Start the sweep, or join a running one with `python sweep_bptt.py <sweep_id>`
+    # 3: Start the sweep, or join a running one with `python sweep_bptt.py <sweep_id> [count]`
     project = f"{Args().wandb_project_name}-sweep"
     if len(sys.argv) > 1:
         sweep_id = sys.argv[1]
     else:
         sweep_id = wandb.sweep(sweep=sweep_configuration, project=project, entity="lsy-tum")
-    wandb.agent(sweep_id, function=train, count=100, project=project, entity="lsy-tum")
+    count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+    wandb.agent(sweep_id, function=train, count=count, project=project, entity="lsy-tum")

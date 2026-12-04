@@ -55,23 +55,23 @@ sweep_configuration = {
         "jax_device": {"value": "gpu"},
         "num_seeds": {"value": 5},
         "seed": {"value": 0},
-        "total_timesteps": {"value": 10_000_000},
-        "ent_coef": {"distribution": "uniform", "min": 0.0, "max": 0.03},
-        "actor_lr": {"distribution": "log_uniform_values", "min": 1.5e-4, "max": 8e-4},
-        "gamma": {"distribution": "uniform", "min": 0.94, "max": 0.97},
+        "total_timesteps": {"value": 15_000_000},
+        "ent_coef": {"distribution": "uniform", "min": 0.01, "max": 0.04},
         # wrapper settings (race-specific)
-        "max_vel": {"distribution": "uniform", "min": 2.5, "max": 4.0},
-        "cont_gate_safe_dist": {"distribution": "uniform", "min": 0.12, "max": 0.18},
-        "gate_vel_coef": {"distribution": "uniform", "min": 3.0, "max": 5.0},
-        "contact_coef": {"distribution": "uniform", "min": 10.0, "max": 30.0},
+        "max_vel": {"distribution": "uniform", "min": 3.0, "max": 4.5},
+        "gate_vel_coef": {"distribution": "uniform", "min": 3.5, "max": 5.0},
+        "cont_gate_safe_dist": {"distribution": "uniform", "min": 0.12, "max": 0.2},
+        "cont_obst_safe_dist": {"distribution": "uniform", "min": 0.22, "max": 0.32},
+        "contact_coef": {"distribution": "uniform", "min": 14.0, "max": 50.0},
     },
 }
 
 if __name__ == "__main__":
-    # 3: Start the sweep, or join a running one with `python sweep_ppo.py <sweep_id>`
+    # 3: Start the sweep, or join a running one with `python sweep_ppo.py <sweep_id> [count]`
     project = f"{Args().wandb_project_name}-sweep"
     if len(sys.argv) > 1:
         sweep_id = sys.argv[1]
     else:
         sweep_id = wandb.sweep(sweep=sweep_configuration, project=project, entity="lsy-tum")
-    wandb.agent(sweep_id, function=train, count=100, project=project, entity="lsy-tum")
+    count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+    wandb.agent(sweep_id, function=train, count=count, project=project, entity="lsy-tum")

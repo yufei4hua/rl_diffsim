@@ -53,17 +53,18 @@ sweep_configuration = {
     "metric": {"goal": "maximize", "name": "score"},
     "parameters": {
         "jax_device": {"value": "gpu"},
-        "num_seeds": {"value": 3},
+        "num_seeds": {"value": 5},
         "seed": {"value": 0},
-        "total_timesteps": {"values": [600_000, 1_000_000]},
-        "actor_lr": {"distribution": "log_uniform_values", "min": 4e-3, "max": 1.6e-2},
+        "total_timesteps": {"value": 600_000},
+        "actor_lr": {"distribution": "log_uniform_values", "min": 1e-2, "max": 2e-2},
         # wrapper settings (race-specific)
-        "max_vel": {"distribution": "uniform", "min": 2.4, "max": 3.6},
-        "cont_gate_safe_dist": {"distribution": "uniform", "min": 0.15, "max": 0.3},
-        "gate_vel_coef_0": {"distribution": "uniform", "min": 2.4, "max": 3.6},
-        "gate_vel_coef_1": {"distribution": "uniform", "min": 1.2, "max": 2.4},
-        "contact_coef_0": {"distribution": "uniform", "min": 8.0, "max": 32.0},
-        "contact_coef_1": {"distribution": "uniform", "min": 80.0, "max": 320.0},
+        "max_vel": {"distribution": "uniform", "min": 2.3, "max": 2.9},
+        "cont_gate_safe_dist": {"distribution": "uniform", "min": 0.14, "max": 0.18},
+        "gate_vel_coef_0": {"distribution": "uniform", "min": 2.4, "max": 3.0},
+        "gate_vel_coef_1": {"distribution": "uniform", "min": 1.4, "max": 2.2},
+        "contact_coef_0": {"distribution": "uniform", "min": 10.0, "max": 25.0},
+        "contact_coef_1": {"distribution": "uniform", "min": 80.0, "max": 140.0},
+        "gate_pos_coef": {"distribution": "uniform", "min": 1.0, "max": 2.0},
     },
 }
 

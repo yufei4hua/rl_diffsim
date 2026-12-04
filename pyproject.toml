@@ -27,14 +27,16 @@ dependencies = ["fire >= 0.6.0", "numpy>=2.0.0", "toml >= 0.10.2"]
 [project.optional-dependencies]
 # option[sim]: basic simulation
 sim = [
-    "gymnasium[array-api] >= 1.2.0",
+    "gymnasium[array-api] >= 1.4",
     "ml-collections >= 1.0",
     "packaging >= 24.0",
     "drone-models",
     "drone-controllers",
     "crazyflow @ git+https://github.com/utiasDSL/crazyflow.git@0.1.0b0",
     "jax >= 0.7",
-    "warp-lang",
+    "mujoco == 3.4.0",
+    "mujoco-mjx == 3.4.0",
+    "warp-lang == 1.10.1",
 ]
 # option[gpu]: simulation with gpu
 gpu = ["jax[cuda12]"]
@@ -45,9 +47,9 @@ deploy = [
 ]
 # option[rl]: train rl policy
 rl = [
-    "wandb",
-    "flax",
-    "optax",
+    "wandb >= 0.31",
+    "flax >= 0.12.6",
+    "optax >= 0.2.9",
     "matplotlib",
 ]
 

@@ -531,9 +531,9 @@ class DroneRaceEnv(DroneEnv):
             gates_quat = mocap_quat[:, race_data.gate_mj_ids][..., [1, 2, 3, 0]]
             # Extract the gate poses of the current target gates and check if the drones have passed
             # them between the last and current position
-            gate_ids = race_data.gate_mj_ids[race_data.target_gate % n_gates]
-            gate_pos = gates_pos[jp.arange(gates_pos.shape[0])[:, None], gate_ids]
-            gate_quat = gates_quat[jp.arange(gates_quat.shape[0])[:, None], gate_ids]
+            gate_idx = race_data.target_gate % n_gates
+            gate_pos = gates_pos[jp.arange(gates_pos.shape[0])[:, None], gate_idx]
+            gate_quat = gates_quat[jp.arange(gates_quat.shape[0])[:, None], gate_idx]
             gate_size = (race_data.gate_size, race_data.gate_size)
             passed_plane, in_box = gate_passed(
                 drone_pos, race_data.last_drone_pos, gate_pos, gate_quat, gate_size

@@ -27,8 +27,10 @@ import flax.struct as struct
 import jax
 import jax.numpy as jp
 import numpy as np
-from crazyflow import Control, Physics
+from crazyflow.control import Control
+from crazyflow.dynamics import Dynamics
 from crazyflow.sim import Sim
+from crazyflow.sim.pipeline import append_fn, remove_fn
 from crazyflow.sim.sim import sync_sim2mjx, use_box_collision
 from crazyflow.utils import leaf_replace
 from flax.struct import dataclass
@@ -201,7 +203,7 @@ class DroneRaceEnv(DroneEnv):
         num_envs: int = 1,
         num_drones: int = 1,
         max_episode_time: float = 10.0,
-        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Physics = Physics.first_principles,
+        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Dynamics = Dynamics.first_principles,
         control: Control | str = Control.default,
         drone_model: str = "cf21B_500",
         freq: int = 500,
@@ -250,9 +252,10 @@ class DroneRaceEnv(DroneEnv):
         sim = Sim(
             n_worlds=num_envs,
             n_drones=num_drones,
-            drone_model=drone_model,
+            drone=drone_model,
+            dynamics=physics,
+            control=control,
             device=device,
-            physics=physics,
             freq=sim_freq,
             state_freq=state_freq,
             attitude_freq=attitude_freq,
@@ -261,35 +264,32 @@ class DroneRaceEnv(DroneEnv):
         use_box_collision(sim, check_contacts)
         n_substeps = sim.freq // freq
 
-        # Modify the step pipeline if needed
-        if control == "rotor_vel":
-            sim.step_pipeline = sim.step_pipeline[2:]  # remove all controllers
-            sim.build_step_fn()
-
         if check_contacts is False:
-            sim.step_pipeline = sim.step_pipeline[:-1]  # remove clip_floor_pos
-            sim.build_step_fn()
+            remove_fn(sim.step_pipeline, "clip_floor_pos")
+        sim.build_step_fn()
 
         # Override reset randomization function
-        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, Array], SimData]:
+        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, SimData, Array | None], SimData]:
             """Reset rotor."""
 
             # Spin up rotors to help takeoff
-            def _reset_rotor_so_rpy(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_so_rpy(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 rotor_vel = 0.05 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _reset_rotor_first_principles(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_first_principles(
+                data: SimData, default_data: SimData, mask: Array | None
+            ) -> SimData:
                 rotor_vel = 15900.0 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _no_reset_rotor(data: SimData, mask: Array) -> SimData:
+            def _no_reset_rotor(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 return data
 
             match physics:
@@ -301,7 +301,7 @@ class DroneRaceEnv(DroneEnv):
                     return _no_reset_rotor
 
         reset_rotor_randomization = build_reset_rotor_fn(physics if reset_rotor else "no_reset_rotor")
-        sim.reset_pipeline += (reset_rotor_randomization,)
+        append_fn(sim.reset_pipeline, reset_rotor_randomization, name="reset_rotor")
 
         # Env settings
         gates, obstacles, drone = load_track(track)
@@ -337,7 +337,7 @@ class DroneRaceEnv(DroneEnv):
         _randomize_track: Callable = build_track_randomization_fn(randomizations, gate_ids, obstacle_ids)
 
         # Create action/observation space
-        single_action_space = create_action_space(control, sim.drone_model)
+        single_action_space = create_action_space(control, sim.drone)
         action_space = batch_space(single_action_space, sim.n_worlds)
         single_observation_space = create_observation_space(n_gates, n_obstacles)
         observation_space = batch_space(single_observation_space, sim.n_worlds)  # SELF
@@ -370,7 +370,7 @@ class DroneRaceEnv(DroneEnv):
                             force_torque=data.controls.force_torque.replace(staged_cmd=action)
                         )
                     )
-                case "rotor_vel":
+                case Control.rotor_vel:
                     data = data.replace(controls=data.controls.replace(rotor_vel=action))
                 case _:
                     raise ValueError(f"Invalid control type {control}")

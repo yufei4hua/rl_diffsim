@@ -7,10 +7,11 @@ import flax.struct as struct
 import jax
 import jax.numpy as jp
 import numpy as np
-from crazyflow.control.control import Control
+from crazyflow.control import Control
+from crazyflow.dynamics import Dynamics
 from crazyflow.sim import Sim
 from crazyflow.sim.data import SimData
-from crazyflow.sim.physics import Physics
+from crazyflow.sim.pipeline import append_fn
 from crazyflow.sim.visualize import draw_points
 from crazyflow.utils import leaf_replace
 from gymnasium import spaces
@@ -46,7 +47,7 @@ class ReachPosEnv(DroneEnv):
         cls,
         num_envs: int = 1,
         max_episode_time: float = 5.0,
-        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Physics = Physics.first_principles,
+        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Dynamics = Dynamics.first_principles,
         control: Control | str = Control.default,
         drone_model: str = "cf21B_500",
         freq: int = 500,
@@ -68,7 +69,7 @@ class ReachPosEnv(DroneEnv):
         Args:
             num_envs: Number of parallel environments.
             max_episode_time: Maximum episode time in seconds.
-            physics: Physics backend to use.
+            physics: Dynamics model of the simulation.
             control: Control interface.
             drone_model: Drone model of the environment.
             freq: Frequency of the simulation.
@@ -100,38 +101,35 @@ class ReachPosEnv(DroneEnv):
         sim = Sim(
             n_worlds=num_envs,
             n_drones=1,
-            drone_model=drone_model,
-            physics=physics,
-            control=control if control in [c.value for c in Control] else Control.default,
+            drone=drone_model,
+            dynamics=physics,
+            control=control,
             device=device,
             freq=sim_freq,
         )
 
-        # Modify the step pipeline if needed
-        if control == "rotor_vel":
-            sim.step_pipeline = sim.step_pipeline[2:]  # remove all controllers
-            sim.build_step_fn()
-
         # Override reset randomization function
-        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, Array], SimData]:
+        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, SimData, Array | None], SimData]:
             """Reset rotor."""
 
             # Spin up rotors to help takeoff
-            def _reset_rotor_so_rpy(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_so_rpy(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 rotor_vel = 0.05 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _reset_rotor_first_principles(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_first_principles(
+                data: SimData, default_data: SimData, mask: Array | None
+            ) -> SimData:
                 rotor_vel = 18967.0 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )  # TODO: calculate hover rotor velocity based on drone parameters
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _no_reset_rotor(data: SimData, mask: Array) -> SimData:
+            def _no_reset_rotor(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 return data
 
             match physics:
@@ -144,7 +142,8 @@ class ReachPosEnv(DroneEnv):
 
         def _reset_randomization(
             data: SimData,
-            mask: Array,
+            default_data: SimData,
+            mask: Array | None,
             pmin: Array,
             pmax: Array,
             vmin: float,
@@ -172,11 +171,12 @@ class ReachPosEnv(DroneEnv):
             wmin=ang_vel_min,
             wmax=ang_vel_max,
         )
-        sim.reset_pipeline += (reset_randomization, reset_rotor_randomization)
+        append_fn(sim.reset_pipeline, reset_randomization, name="reset_randomization")
+        append_fn(sim.reset_pipeline, reset_rotor_randomization, name="reset_rotor")
         sim.build_reset_fn()
 
         # Prepare immutable constants
-        single_action_space = create_action_space(control, sim.drone_model)
+        single_action_space = create_action_space(control, sim.drone)
         action_space = batch_space(single_action_space, sim.n_worlds)
         single_observation_space = spaces.Dict(
             {
@@ -271,7 +271,7 @@ class ReachPosEnv(DroneEnv):
                             force_torque=data.controls.force_torque.replace(staged_cmd=action)
                         )
                     )
-                case "rotor_vel":
+                case Control.rotor_vel:
                     data = data.replace(controls=data.controls.replace(rotor_vel=action))
                 case _:
                     raise ValueError(f"Invalid control type {control}")
@@ -339,7 +339,7 @@ if __name__ == "__main__":
     env = ReachPosEnv.create(
         num_envs=1024,
         max_episode_time=10.0,
-        physics=Physics.first_principles,
+        physics=Dynamics.first_principles,
         control="rotor_vel",
         drone_model="cf21B_500",
         freq=500,

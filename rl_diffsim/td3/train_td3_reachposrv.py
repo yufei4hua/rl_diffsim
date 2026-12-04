@@ -680,7 +680,7 @@ def make_eval_envs(num_envs: int, jax_device: str, args: Args, reset_rotor: bool
         trajectory_time=10.0,
         n_samples=0,
         samples_dt=0.1,
-        reset_randomization=lambda data, mask: data,
+        reset_randomization=lambda data, default_data, mask: data,
         reset_velocity=True,
         multi_start=False,
     )

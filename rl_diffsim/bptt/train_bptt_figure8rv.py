@@ -118,7 +118,7 @@ def make_jitted_envs(
         n_samples=10,
         device=jax_device,
         reset_rotor=reset_rotor,
-        reset_randomization=None if reset_random else lambda data, mask: data,
+        reset_randomization=None if reset_random else lambda data, default_data, mask: data,
     )
 
     env = NormalizeActions.create(env)

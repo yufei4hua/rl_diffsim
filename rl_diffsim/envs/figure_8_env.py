@@ -7,10 +7,11 @@ import flax.struct as struct
 import jax
 import jax.numpy as jp
 import numpy as np
-from crazyflow.control.control import Control
+from crazyflow.control import Control
+from crazyflow.dynamics import Dynamics
 from crazyflow.sim import Sim
 from crazyflow.sim.data import SimData
-from crazyflow.sim.physics import Physics
+from crazyflow.sim.pipeline import append_fn
 from crazyflow.sim.visualize import draw_line, draw_points
 from crazyflow.utils import leaf_replace
 from gymnasium import spaces
@@ -60,7 +61,7 @@ class FigureEightEnv(DroneEnv):
         cls,
         num_envs: int = 1,
         max_episode_time: float = 10.0,
-        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Physics = Physics.so_rpy_rotor_drag,
+        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Dynamics = Dynamics.so_rpy_rotor_drag,
         control: Control | str = Control.default,
         drone_model: str = "cf21B_500",
         freq: int = 500,
@@ -73,7 +74,7 @@ class FigureEightEnv(DroneEnv):
         trajectory_time: float = 10.0,
         samples_dt: float = 0.1,
         reset_rotor: bool = False,
-        reset_randomization: Callable[[SimData, Array], SimData] | None = None,
+        reset_randomization: Callable[[SimData, SimData, Array | None], SimData] | None = None,
         reset_velocity: bool = True,
         multi_start: bool = False,
     ) -> "FigureEightEnv":
@@ -82,7 +83,7 @@ class FigureEightEnv(DroneEnv):
         Args:
             num_envs: Number of parallel environments.
             max_episode_time: Maximum episode time in seconds.
-            physics: Physics backend to use.
+            physics: Dynamics model of the simulation.
             control: Control interface to use.
             drone_model: Drone model of the environment.
             freq: Frequency of the simulation.
@@ -108,20 +109,15 @@ class FigureEightEnv(DroneEnv):
         sim = Sim(
             n_worlds=num_envs,
             n_drones=1,
-            drone_model=drone_model,
-            physics=physics,
-            control=control if control in [c.value for c in Control] else Control.default,
+            drone=drone_model,
+            dynamics=physics,
+            control=control,
             device=device,
             freq=sim_freq,
             state_freq=state_freq,
             attitude_freq=attitude_freq,
             force_torque_freq=force_torque_freq,
         )
-
-        # Modify the step pipeline if needed
-        if control == "rotor_vel":
-            sim.step_pipeline = sim.step_pipeline[2:]  # remove all controllers
-            sim.build_step_fn()
 
         # Create the figure eight trajectory
         sample_offsets = jp.array(jp.arange(n_samples) * freq * samples_dt, dtype=int)
@@ -143,25 +139,27 @@ class FigureEightEnv(DroneEnv):
         trajectory_vel = jp.array([d_x.T, d_y.T, d_z.T]).T  # (num_envs, n_steps, 3)
 
         # Override reset randomization function
-        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, Array], SimData]:
+        def build_reset_rotor_fn(physics: str) -> Callable[[SimData, SimData, Array | None], SimData]:
             """Reset rotor."""
 
             # Spin up rotors to help takeoff
-            def _reset_rotor_so_rpy(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_so_rpy(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 rotor_vel = 0.05 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _reset_rotor_first_principles(data: SimData, mask: Array) -> SimData:
+            def _reset_rotor_first_principles(
+                data: SimData, default_data: SimData, mask: Array | None
+            ) -> SimData:
                 rotor_vel = 15900.0 * jp.ones(
                     (data.core.n_worlds, data.core.n_drones, data.states.rotor_vel.shape[-1])
                 )
                 data = data.replace(states=leaf_replace(data.states, mask, rotor_vel=rotor_vel))
                 return data
 
-            def _no_reset_rotor(data: SimData, mask: Array) -> SimData:
+            def _no_reset_rotor(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
                 return data
 
             match physics:
@@ -177,7 +175,13 @@ class FigureEightEnv(DroneEnv):
         if reset_randomization is None:
 
             def _reset_randomization(
-                data: SimData, mask: Array, pmin: Array, pmax: Array, vmin: float, vmax: float
+                data: SimData,
+                default_data: SimData,
+                mask: Array | None,
+                pmin: Array,
+                pmax: Array,
+                vmin: float,
+                vmax: float,
             ) -> SimData:
                 shape = (data.core.n_worlds, data.core.n_drones, 3)
                 key, pos_key, vel_key = jax.random.split(data.core.rng_key, 3)
@@ -194,18 +198,22 @@ class FigureEightEnv(DroneEnv):
                 _reset_randomization, pmin=-0.1, pmax=0.1, vmin=-0.5, vmax=0.5
             )
 
-        sim.reset_pipeline += (reset_randomization, reset_rotor_randomization)
+        append_fn(sim.reset_pipeline, reset_randomization, name="reset_randomization")
+        append_fn(sim.reset_pipeline, reset_rotor_randomization, name="reset_rotor")
         if reset_velocity:
 
-            def _reset_velocity(data: SimData, mask: Array, ref_vel: Array) -> SimData:
+            def _reset_velocity(
+                data: SimData, default_data: SimData, mask: Array | None, ref_vel: Array
+            ) -> SimData:
                 data = data.replace(states=leaf_replace(data.states, mask, vel=ref_vel))
                 return data
 
-            sim.reset_pipeline += (functools.partial(_reset_velocity, ref_vel=trajectory_vel[:, 0:1, :]),)
+            reset_velocity_fn = functools.partial(_reset_velocity, ref_vel=trajectory_vel[:, 0:1, :])
+            append_fn(sim.reset_pipeline, reset_velocity_fn, name="reset_velocity")
         sim.build_reset_fn()
 
         # Prepare immutable constants
-        single_action_space = create_action_space(control, sim.drone_model)
+        single_action_space = create_action_space(control, sim.drone)
         action_space = batch_space(single_action_space, sim.n_worlds)
         single_observation_space = spaces.Dict(
             {
@@ -305,7 +313,7 @@ class FigureEightEnv(DroneEnv):
                             force_torque=data.controls.force_torque.replace(staged_cmd=action)
                         )
                     )
-                case "rotor_vel":
+                case Control.rotor_vel:
                     data = data.replace(controls=data.controls.replace(rotor_vel=action))
                 case _:
                     raise ValueError(f"Invalid control type {control}")
@@ -374,7 +382,7 @@ if __name__ == "__main__":
     env = FigureEightEnv.create(
         num_envs=1024,
         max_episode_time=10.0,
-        physics=Physics.so_rpy_rotor_drag,
+        physics=Dynamics.so_rpy_rotor_drag,
         drone_model="cf21B_500",
         freq=500,
         device="gpu",

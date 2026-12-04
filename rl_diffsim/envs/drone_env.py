@@ -6,12 +6,13 @@ import flax.struct as struct
 import jax
 import jax.numpy as jp
 import numpy as np
-from crazyflow.control.control import Control
+from crazyflow.control import Control
+from crazyflow.control import load_params as load_controller_params
+from crazyflow.dynamics import Dynamics
 from crazyflow.sim import Sim
 from crazyflow.sim.data import SimData
-from crazyflow.sim.physics import Physics
+from crazyflow.sim.pipeline import append_fn
 from crazyflow.utils import leaf_replace
-from drone_controllers.mellinger.params import ForceTorqueParams
 from gymnasium import spaces
 from gymnasium.vector.utils import batch_space
 from jax import Array
@@ -27,8 +28,8 @@ def create_action_space(control_type: Control | str, drone_model: str) -> spaces
     Returns:
         The action space.
     """
-    params = ForceTorqueParams.load(drone_model)
-    thrust_min, thrust_max = params.thrust_min * 4, params.thrust_max * 4
+    params = load_controller_params("mellinger", drone_model)["core"]
+    thrust_min, thrust_max = params["thrust_min"] * 4, params["thrust_max"] * 4
     match control_type:
         case Control.attitude:
             return spaces.Box(
@@ -40,10 +41,10 @@ def create_action_space(control_type: Control | str, drone_model: str) -> spaces
                 np.array([thrust_min, -5e-4, -5e-4, -5e-4], dtype=np.float32),
                 np.array([thrust_max, 5e-4, 5e-4, 5e-4], dtype=np.float32),
             )
-        case "rotor_vel":
+        case Control.rotor_vel:
             rotor_vel_min, rotor_vel_max = (
-                np.sqrt(params.thrust_min / params.rpm2thrust[2]),
-                np.sqrt(params.thrust_max / params.rpm2thrust[2]),
+                np.sqrt(params["thrust_min"] / params["rpm2thrust"][2]),
+                np.sqrt(params["thrust_max"] / params["rpm2thrust"][2]),
             )
             return spaces.Box(rotor_vel_min, rotor_vel_max, shape=(4,))
         case _:
@@ -60,7 +61,7 @@ class DroneEnv(struct.PyTreeNode):
         sim: The crazyflow simulation, with reset and step pipelines customized in `create`.
         num_envs: Number of parallel environments (simulation worlds).
         max_episode_time: Episode length in seconds before truncation.
-        physics: Physics model of the simulation.
+        physics: Dynamics model of the simulation.
         control: Control interface of the actions.
         drone_model: Drone model of the simulation.
         freq: Environment step frequency in Hz.
@@ -81,7 +82,7 @@ class DroneEnv(struct.PyTreeNode):
     # Constant environment parameters
     num_envs: int = struct.field(pytree_node=False)
     max_episode_time: float = struct.field(pytree_node=False)
-    physics: Physics = struct.field(pytree_node=False)
+    physics: Dynamics = struct.field(pytree_node=False)
     control: str = struct.field(pytree_node=False)
     drone_model: str = struct.field(pytree_node=False)
     freq: int = struct.field(pytree_node=False)
@@ -120,7 +121,7 @@ class DroneEnv(struct.PyTreeNode):
         cls,
         num_envs: int = 1,
         max_episode_time: float = 10.0,
-        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Physics = Physics.first_principles,
+        physics: Literal["so_rpy_rotor_drag", "first_principles"] | Dynamics = Dynamics.first_principles,
         control: Control | str = Control.default,
         drone_model: str = "cf21B_500",
         freq: int = 500,
@@ -129,14 +130,14 @@ class DroneEnv(struct.PyTreeNode):
         attitude_freq: int = 500,
         force_torque_freq: int = 500,
         device: str = "cpu",
-        reset_randomization: Callable[[SimData, Array], SimData] | None = None,
+        reset_randomization: Callable[[SimData, SimData, Array | None], SimData] | None = None,
     ) -> "DroneEnv":
         """Create a jittable drone environment without render support.
 
         Args:
             num_envs: The number of environments to run in parallel.
             max_episode_time: The time horizon after which episodes are truncated (s).
-            physics: The crazyflow physics simulation model.
+            physics: The crazyflow dynamics model.
             control: Control interface to use.
             drone_model: Drone model of the environment.
             freq: The frequency at which the environment is run.
@@ -145,8 +146,9 @@ class DroneEnv(struct.PyTreeNode):
             attitude_freq: The frequency of the attitude controller.
             force_torque_freq: The frequency of the force/torque controller.
             device: The device of the environment and the simulation.
-            reset_randomization: A function that randomizes the initial state of the simulation. If
-                None, the default randomization for pos and vel is used.
+            reset_randomization: A reset pipeline stage `(data, default_data, mask) -> data` that
+                randomizes the initial state of the simulation. If None, the default randomization
+                for pos and vel is used.
 
         Returns:
             An instance of DroneEnv with jittable functions and data.
@@ -159,16 +161,16 @@ class DroneEnv(struct.PyTreeNode):
         sim = Sim(
             n_worlds=num_envs,
             n_drones=1,
-            drone_model=drone_model,
+            drone=drone_model,
             device=device,
-            physics=physics,
+            dynamics=physics,
             freq=sim_freq,
             state_freq=state_freq,
             attitude_freq=attitude_freq,
             force_torque_freq=force_torque_freq,
         )
 
-        def _reset_randomization(data: SimData, mask: Array) -> SimData:
+        def _reset_randomization(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
             """Randomize the initial position and velocity of the drones."""
             # Sample initial position
             shape = (data.core.n_worlds, data.core.n_drones, 3)
@@ -185,10 +187,10 @@ class DroneEnv(struct.PyTreeNode):
 
         if reset_randomization is None:
             reset_randomization = _reset_randomization
-        sim.reset_pipeline += (reset_randomization,)
+        append_fn(sim.reset_pipeline, reset_randomization, name="reset_randomization")
         sim.build_reset_fn()
         # Prepare immutable constants
-        single_action_space = create_action_space(sim.control, sim.drone_model)
+        single_action_space = create_action_space(sim.control, sim.drone)
         action_space = batch_space(single_action_space, sim.n_worlds)
         single_observation_space = spaces.Dict(
             {
@@ -297,7 +299,7 @@ if __name__ == "__main__":
     env = DroneEnv.create(
         num_envs=1024,
         max_episode_time=10.0,
-        physics=Physics.so_rpy_rotor_drag,
+        physics=Dynamics.so_rpy_rotor_drag,
         drone_model="cf21B_500",
         freq=500,
         device="gpu",

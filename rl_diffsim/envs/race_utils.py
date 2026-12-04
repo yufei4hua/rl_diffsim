@@ -12,6 +12,7 @@ import jax.numpy as jp
 import mujoco
 import numpy as np
 import toml
+from crazyflow.sim.pipeline import append_fn, insert_fn_before
 from crazyflow.utils import leaf_replace
 from jax.numpy import vectorize
 from jax.scipy.spatial.transform import Rotation as JR
@@ -148,14 +149,21 @@ def setup_sim(
     vel = sim.data.states.vel.at[...].set(drone["vel"])
     ang_vel = sim.data.states.ang_vel.at[...].set(drone["ang_vel"])
     states = sim.data.states.replace(pos=pos, quat=quat, vel=vel, ang_vel=ang_vel)
-    sim.data = sim.data.replace(states=states)
+    # Randomized drone parameters need a world axis to differ between worlds
+    params, batch = sim.data.params, (sim.n_worlds, sim.n_drones)
+    if "drone_mass" in randomizations:
+        params = params.replace(mass=jp.broadcast_to(params.mass, batch + params.mass.shape))
+    if "drone_inertia" in randomizations:
+        J, J_inv = (jp.broadcast_to(x, batch + x.shape) for x in (params.J, params.J_inv))
+        params = params.replace(J=J, J_inv=J_inv)
+    sim.data = sim.data.replace(states=states, params=params)
     sim.build_default_data()
     # Build the reset randomizations and disturbances into the sim itself
-    sim.reset_pipeline = sim.reset_pipeline + (build_reset_fn(randomizations),)
+    append_fn(sim.reset_pipeline, build_reset_fn(randomizations), name="reset_randomization")
     sim.build_reset_fn()
     if "dynamics" in disturbances:
         disturbance_fn = build_dynamics_disturbance_fn(disturbances["dynamics"])
-        sim.step_pipeline = sim.step_pipeline[:2] + (disturbance_fn,) + sim.step_pipeline[2:]
+        insert_fn_before(sim.step_pipeline, "integration", disturbance_fn)
         sim.build_step_fn()
 
 
@@ -193,8 +201,8 @@ def load_contact_masks(sim: Sim) -> Array:
     # We only need one world to create the mask
     geom1, geom2 = (contact.geom1[0], contact.geom2[0])
     for i in range(sim.n_drones):
-        geom_start = sim.mj_model.body_geomadr[sim.mj_model.body(f"drone:{i}").id]
-        geom_count = sim.mj_model.body_geomnum[sim.mj_model.body(f"drone:{i}").id]
+        geom_start = sim.mj_model.body_geomadr[sim.mj_model.body(f"{i}:drone").id]
+        geom_count = sim.mj_model.body_geomnum[sim.mj_model.body(f"{i}:drone").id]
         geom1_valid = (geom1 >= geom_start) & (geom1 < geom_start + geom_count)
         geom2_valid = (geom2 >= geom_start) & (geom2 < geom_start + geom_count)
         masks[i, :] = geom1_valid | geom2_valid
@@ -248,7 +256,7 @@ def rng_spec2fn(fn_spec: dict) -> Callable:
     return random_fn
 
 
-def build_reset_fn(randomizations: dict) -> Callable[[SimData, Array], SimData]:
+def build_reset_fn(randomizations: dict) -> Callable[[SimData, SimData, Array | None], SimData]:
     """Build the reset hook for the simulation."""
     randomization_fns = ()
     for target, rng in sorted(randomizations.items()):
@@ -266,9 +274,9 @@ def build_reset_fn(randomizations: dict) -> Callable[[SimData, Array], SimData]:
             case _:
                 raise ValueError(f"Invalid target: {target}")
 
-    def reset_fn(data: SimData, mask: Array) -> SimData:
+    def reset_fn(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
         for randomize_fn in randomization_fns:
-            data = randomize_fn(data, mask)
+            data = randomize_fn(data, default_data, mask)
         return data
 
     return reset_fn

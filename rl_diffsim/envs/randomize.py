@@ -18,10 +18,10 @@ from mujoco.mjx import Data
 
 def randomize_drone_pos_fn(
     randomize_fn: Callable[[jax.random.PRNGKey, tuple[int]], jax.Array],
-) -> Callable[[SimData, Array], SimData]:
+) -> Callable[[SimData, SimData, Array | None], SimData]:
     """Create a function that randomizes the drone position."""
 
-    def randomize_drone_pos(data: SimData, mask: Array) -> SimData:
+    def randomize_drone_pos(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
         key, subkey = jax.random.split(data.core.rng_key)
         drone_pos = data.states.pos + randomize_fn(subkey, shape=data.states.pos.shape)
         states = leaf_replace(data.states, mask, pos=drone_pos)
@@ -32,10 +32,10 @@ def randomize_drone_pos_fn(
 
 def randomize_drone_quat_fn(
     randomize_fn: Callable[[jax.random.PRNGKey, tuple[int]], jax.Array],
-) -> Callable[[SimData, Array], SimData]:
+) -> Callable[[SimData, SimData, Array | None], SimData]:
     """Create a function that randomizes the drone quaternion."""
 
-    def randomize_drone_quat(data: SimData, mask: Array) -> SimData:
+    def randomize_drone_quat(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
         key, subkey = jax.random.split(data.core.rng_key)
         rpy = R.from_quat(data.states.quat).as_euler("xyz")
         quat = R.from_euler("xyz", rpy + randomize_fn(subkey, shape=rpy.shape)).as_quat()
@@ -47,10 +47,10 @@ def randomize_drone_quat_fn(
 
 def randomize_drone_mass_fn(
     randomize_fn: Callable[[jax.random.PRNGKey, tuple[int]], jax.Array],
-) -> Callable[[SimData, Array], SimData]:
+) -> Callable[[SimData, SimData, Array | None], SimData]:
     """Create a function that randomizes the drone mass."""
 
-    def randomize_drone_mass(data: SimData, mask: Array) -> SimData:
+    def randomize_drone_mass(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
         key, subkey = jax.random.split(data.core.rng_key)
         mass = data.params.mass + randomize_fn(subkey, shape=data.params.mass.shape)
         params = leaf_replace(data.params, mask, mass=mass)
@@ -61,10 +61,10 @@ def randomize_drone_mass_fn(
 
 def randomize_drone_inertia_fn(
     randomize_fn: Callable[[jax.random.PRNGKey, tuple[int]], jax.Array],
-) -> Callable[[SimData, Array], SimData]:
+) -> Callable[[SimData, SimData, Array | None], SimData]:
     """Create a function that randomizes the drone inertia."""
 
-    def randomize_drone_inertia(data: SimData, mask: Array) -> SimData:
+    def randomize_drone_inertia(data: SimData, default_data: SimData, mask: Array | None) -> SimData:
         key, subkey = jax.random.split(data.core.rng_key)
         J = data.params.J + randomize_fn(subkey, shape=data.params.J.shape)
         J_inv = jp.linalg.inv(J)

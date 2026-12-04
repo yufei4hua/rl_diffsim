@@ -144,7 +144,7 @@ def make_jitted_envs(
         physics="first_principles",
         device=jax_device,
         reset_rotor=reset_rotor,
-        reset_randomization=None if reset_random else lambda data, mask: data,
+        reset_randomization=None if reset_random else lambda data, default_data, mask: data,
         reset_velocity=True,
         multi_start=True,
     )

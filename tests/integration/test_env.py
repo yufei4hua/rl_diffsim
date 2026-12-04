@@ -7,7 +7,7 @@ import flax.struct as struct
 import jax
 import jax.numpy as jp
 import pytest
-from crazyflow.sim.physics import Physics
+from crazyflow.dynamics import Dynamics
 
 from rl_diffsim.envs.drone_env import DroneEnv
 from rl_diffsim.envs.drone_race_env import DroneRaceEnv
@@ -28,7 +28,7 @@ def env(request: pytest.FixtureRequest) -> Generator[struct.PyTreeNode, None, No
     env = env_class.create(
         num_envs=2,
         max_episode_time=2.0,
-        physics=Physics.so_rpy_rotor_drag,
+        physics=Dynamics.so_rpy_rotor_drag,
         drone_model="cf21B_500",
         freq=500,
         device="cpu",

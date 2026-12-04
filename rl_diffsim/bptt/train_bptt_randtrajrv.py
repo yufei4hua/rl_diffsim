@@ -117,7 +117,7 @@ def make_jitted_envs(
         physics="first_principles",
         device=jax_device,
         reset_rotor=reset_rotor,
-        reset_randomization=None if reset_random else lambda data, mask: data,
+        reset_randomization=None if reset_random else lambda data, default_data, mask: data,
     )
 
     env = NormalizeActions.create(env)
@@ -385,7 +385,7 @@ def evaluate_bptt(args: Args, n_eval: int, model_path: Path, render: bool, plot:
     # frames = [] # VIDEO RECORDING
     # cam_config = {
     #     "type": mujoco.mjtCamera.mjCAMERA_TRACKING,
-    #     "trackbodyid": eval_env.unwrapped.sim.mj_model.body("drone:0").id,
+    #     "trackbodyid": eval_env.unwrapped.sim.mj_model.body("0:drone").id,
     #     "distance": 12.0,
     #     "azimuth": 90,
     #     "elevation": -20,

@@ -501,6 +501,7 @@ def train_ppo(
     all_data, all_pg_loss, all_v_loss, all_entropy_loss, all_approx_kl, all_explained_var = jax.tree.map(
         lambda x: x[0], outputs
     )
+    seed_agents = agent
     agent = jax.tree.map(lambda x: x[0], agent)
     env_steps, episode_return = episode_returns(all_data["sum_rewards"], all_data["dones"], args.num_envs)
     if wandb_enabled:
@@ -540,6 +541,12 @@ def train_ppo(
         params = {"actor": agent.actor_states.params, "critic": agent.critic_states.params}
         save_checkpoint(model_path, params, args, envs)
         print(f"model saved to {model_path}")
+        # DEBUG(tuning): one checkpoint per seed, {stem}_seed{i}.ckpt
+        for seed_idx in range(1, args.num_seeds):
+            seed_agent = jax.tree.map(lambda x: x[seed_idx], seed_agents)
+            params = {"actor": seed_agent.actor_states.params, "critic": seed_agent.critic_states.params}
+            path = Path(model_path).with_name(f"{Path(model_path).stem}_seed{seed_idx}.ckpt")
+            save_checkpoint(path, params, args, envs)
 
     return results
 
@@ -589,6 +596,7 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
     episode_lengths = []
     ep_seed = args.seed
     success_mask = np.zeros(n_eval, dtype=bool)
+    gates_passed_all = []
 
     for episode in range(n_eval):
         eval_env, (obs, info) = eval_env.reset(eval_env, seed=(ep_seed := ep_seed + 1))
@@ -610,10 +618,23 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
             eval_env.unwrapped.race_data.target_gate[:, 0]
         ]
         success_mask[episode] = np.max(gates_passed) == eval_env.unwrapped.race_data.n_gates
+        gates_passed_all.append(int(np.max(gates_passed)))
         print(
             f"Collision cost: {episode_reward:.2f}, Gates passed: {np.max(gates_passed)},",
             f"Lap time: {steps / config.env.freq:.2f} s",
         )
+        # DEBUG(tuning): how and where the episode ended
+        raw = eval_env.unwrapped
+        contact = raw.mjx_data._impl.contact
+        hit = np.asarray(contact.dist[0] < 0) & np.asarray(raw.race_data.contact_masks[0, 0])
+        names = {
+            raw.sim.mj_model.body(int(raw.sim.mj_model.geom_bodyid[g])).name
+            for g in np.concatenate([np.asarray(contact.geom1[0])[hit], np.asarray(contact.geom2[0])[hit]])
+        }
+        names.discard("0:drone")
+        pos, vel = np.asarray(raw.data.states.pos[0, 0]), np.asarray(raw.data.states.vel[0, 0])
+        end = "lap" if success_mask[episode] else "timeout" if bool(truncated) else f"crash {sorted(names)}"
+        print(f"  end: {end}, pos {np.round(pos, 2)}, speed {np.linalg.norm(vel):.2f} m/s")
         fig = (
             eval_env.plot_eval(save_path=Path(model_path).parent / f"{args.exp_name}_eval_plot.png")
             if plot
@@ -631,6 +652,7 @@ def evaluate_ppo(args: Args, n_eval: int, model_path: Path, render: bool, plot: 
         "mean_rewards": float(np.mean(episode_rewards)),
         "success_count": int(success_count),
         "avg_lap_time_s": float(avg_lap_time),
+        "gates_passed": float(np.mean(gates_passed_all)),
     }
     return EvalResult(metrics, episode_rewards, fig)
 

@@ -24,7 +24,7 @@ from cflib.crtp.crtpstack import CRTPPacket, CRTPPort
 from cflib.utils.power_switch import PowerSwitch
 from crazyflow.control.transform import force2pwm
 from crazyflow.dynamics import load_params
-from drone_estimators.ros_nodes.ros2_connector import ROSConnector
+from drone_estimators.ros import ROSConnector
 from gymnasium import Env
 from scipy.spatial.transform import Rotation as R
 
@@ -121,9 +121,9 @@ class RealDroneCoreEnv:
         # Note: We do not send the action to the drone here.
         self.send_action(action)
 
-        drone_pos = np.stack([self._ros_connector.pos[drone] for drone in self.drone_names])
+        drone_pos = np.stack([self._ros_connector.est_pos[drone] for drone in self.drone_names])
         assert drone_pos.dtype == np.float32, "Drone position must be of type float32"
-        drone_quat = np.stack([self._ros_connector.quat[drone] for drone in self.drone_names])
+        drone_quat = np.stack([self._ros_connector.est_quat[drone] for drone in self.drone_names])
         assert drone_quat.dtype == np.float32, "Drone quaternion must be of type float32"
 
         # Send vicon position updates to the drone at a fixed frequency irrespective of the env freq
@@ -135,10 +135,10 @@ class RealDroneCoreEnv:
 
     def obs(self) -> dict[str, NDArray]:
         """Return the observation of the environment."""
-        drone_pos = np.stack([self._ros_connector.pos[drone] for drone in self.drone_names])
-        drone_quat = np.stack([self._ros_connector.quat[drone] for drone in self.drone_names])
-        drone_vel = np.stack([self._ros_connector.vel[drone] for drone in self.drone_names])
-        drone_ang_vel = np.stack([self._ros_connector.ang_vel[drone] for drone in self.drone_names])
+        drone_pos = np.stack([self._ros_connector.est_pos[drone] for drone in self.drone_names])
+        drone_quat = np.stack([self._ros_connector.est_quat[drone] for drone in self.drone_names])
+        drone_vel = np.stack([self._ros_connector.est_vel[drone] for drone in self.drone_names])
+        drone_ang_vel = np.stack([self._ros_connector.est_ang_vel[drone] for drone in self.drone_names])
         obs = {"pos": drone_pos, "quat": drone_quat, "vel": drone_vel, "ang_vel": drone_ang_vel}
         return obs
 
@@ -159,7 +159,7 @@ class RealDroneCoreEnv:
         terminated = np.zeros(self.n_drones, dtype=bool)
         terminated[self.rank] |= not self._drone_healthy.is_set()
 
-        drone_pos = np.stack([self._ros_connector.pos[drone] for drone in self.drone_names])
+        drone_pos = np.stack([self._ros_connector.est_pos[drone] for drone in self.drone_names])
         terminated |= np.any((self.pos_limit_low > drone_pos) | (drone_pos > self.pos_limit_high))
 
         return terminated
@@ -364,12 +364,12 @@ class RealDroneCoreEnv:
         # Arm the drone
         self.drone.platform.send_arming_request(True)
         self._apply_drone_settings()
-        pos = self._ros_connector.pos[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
         # Reset Kalman filter values
         self.drone.param.set_value("kalman.initialX", pos[0])
         self.drone.param.set_value("kalman.initialY", pos[1])
         self.drone.param.set_value("kalman.initialZ", pos[2])
-        quat = self._ros_connector.quat[self.drone_name]
+        quat = self._ros_connector.est_quat[self.drone_name]
         yaw = R.from_quat(quat).as_euler("xyz", degrees=False)[2]
         self.drone.param.set_value("kalman.initialYaw", yaw)
         self.drone.param.set_value("kalman.resetEstimation", "1")
@@ -399,7 +399,7 @@ class RealDroneCoreEnv:
     def _move_to_start(self, start_controller: Controller, use_attitude_interface: bool = True):
         """Move the drone to the start position."""
         # Trajectory settings
-        pos = self._ros_connector.pos[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
         FREQ = 50  # Hz
         START_HEIGHT = max(self.takeoff_pos[self.rank][2], 0.2)  # m
         TAKEOFF_DURATION = max(START_HEIGHT / 0.5, 0.5)  # s
@@ -482,8 +482,8 @@ class RealDroneCoreEnv:
         self.drone.param.set_value("stabilizer.controller", 2)  # switch back to mellinger
         self.drone.platform.send_arming_request(True)
         # Fly back to the start position
-        pos = self._ros_connector.pos[self.drone_name]
-        vel = self._ros_connector.vel[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
+        vel = self._ros_connector.est_vel[self.drone_name]
         RETURN_HEIGHT = 1.75  # m
         BREAKING_DISTANCE = 0.0  # m
         BREAKING_DURATION = 1.0  # s

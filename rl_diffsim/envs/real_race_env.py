@@ -25,7 +25,7 @@ from cflib.crtp.crtpstack import CRTPPacket, CRTPPort
 from cflib.utils.power_switch import PowerSwitch
 from crazyflow.control.transform import force2pwm
 from crazyflow.dynamics import load_params
-from drone_estimators.ros_nodes.ros2_connector import ROSConnector
+from drone_estimators.ros import ROSConnector
 from gymnasium import Env
 from scipy.spatial.transform import Rotation as R
 
@@ -168,11 +168,11 @@ class RealRaceCoreEnv:
         if options.get("check_drone_start_pos", False):
             check_drone_start_pos(
                 nominal_pos=self.drones.pos[self.rank],
-                real_pos=self._ros_connector.pos[self.drone_name],
+                real_pos=self._ros_connector.est_pos[self.drone_name],
                 rng_config=self.randomizations,
                 drone_name=self.drone_name,
             )
-        self.data.reset(np.stack([self._ros_connector.pos[n] for n in self.drone_names]))
+        self.data.reset(np.stack([self._ros_connector.est_pos[n] for n in self.drone_names]))
 
         self._connect_radio(radio_id=self.rank, radio_channel=self.drone_channel, drone_id=self.drone_id)
         self._last_drone_pos_update = 0  # Last time a position was sent to the drone estimator
@@ -190,9 +190,9 @@ class RealRaceCoreEnv:
         # Note: We do not send the action to the drone here.
         self.send_action(action)
 
-        drone_pos = np.stack([self._ros_connector.pos[drone] for drone in self.drone_names])
+        drone_pos = np.stack([self._ros_connector.est_pos[drone] for drone in self.drone_names])
         assert drone_pos.dtype == np.float32, "Drone position must be of type float32"
-        drone_quat = np.stack([self._ros_connector.quat[drone] for drone in self.drone_names])
+        drone_quat = np.stack([self._ros_connector.est_quat[drone] for drone in self.drone_names])
         assert drone_quat.dtype == np.float32, "Drone quaternion must be of type float32"
         # Check if the drone is in the sensor range of the gates and obstacles
         dpos = drone_pos[:, None, :2] - self.gates.pos[None, :, :2]
@@ -232,10 +232,10 @@ class RealRaceCoreEnv:
         gates_quat = np.where(mask, self.gates.quat, self.gates.nominal_quat).astype(np.float32)
         mask = self.data.obstacles_visited[..., None]
         obstacles_pos = np.where(mask, self.obstacles.pos, self.obstacles.nominal_pos).astype(np.float32)
-        drone_pos = np.stack([self._ros_connector.pos[drone] for drone in self.drone_names])
-        drone_quat = np.stack([self._ros_connector.quat[drone] for drone in self.drone_names])
-        drone_vel = np.stack([self._ros_connector.vel[drone] for drone in self.drone_names])
-        drone_ang_vel = np.stack([self._ros_connector.ang_vel[drone] for drone in self.drone_names])
+        drone_pos = np.stack([self._ros_connector.est_pos[drone] for drone in self.drone_names])
+        drone_quat = np.stack([self._ros_connector.est_quat[drone] for drone in self.drone_names])
+        drone_vel = np.stack([self._ros_connector.est_vel[drone] for drone in self.drone_names])
+        drone_ang_vel = np.stack([self._ros_connector.est_ang_vel[drone] for drone in self.drone_names])
         obs = {
             "pos": drone_pos,
             "quat": drone_quat,
@@ -344,7 +344,7 @@ class RealRaceCoreEnv:
         ros_connector = None
         try:
             ros_connector = ROSConnector(tf_names=tf_names, timeout=10.0)
-            pos, quat = ros_connector.pos, ros_connector.quat
+            pos, quat = ros_connector.tf_pos, ros_connector.tf_quat
         finally:
             if ros_connector is not None:
                 ros_connector.close()
@@ -398,12 +398,12 @@ class RealRaceCoreEnv:
         # Arm the drone
         self.drone.platform.send_arming_request(True)
         self._apply_drone_settings()
-        pos = self._ros_connector.pos[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
         # Reset Kalman filter values
         self.drone.param.set_value("kalman.initialX", pos[0])
         self.drone.param.set_value("kalman.initialY", pos[1])
         self.drone.param.set_value("kalman.initialZ", pos[2])
-        quat = self._ros_connector.quat[self.drone_name]
+        quat = self._ros_connector.est_quat[self.drone_name]
         yaw = R.from_quat(quat).as_euler("xyz", degrees=False)[2]
         self.drone.param.set_value("kalman.initialYaw", yaw)
         self.drone.param.set_value("kalman.resetEstimation", "1")
@@ -433,7 +433,7 @@ class RealRaceCoreEnv:
     def _move_to_start(self, start_controller: Controller, use_attitude_interface: bool = True):
         """Move the drone to the start position."""
         # Trajectory settings
-        pos = self._ros_connector.pos[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
         FREQ = 50  # Hz
         START_HEIGHT = max(self.takeoff_pos[self.rank][2], 0.2)  # m
         TAKEOFF_DURATION = max(START_HEIGHT / 0.5, 0.5)  # s
@@ -516,8 +516,8 @@ class RealRaceCoreEnv:
         self.drone.param.set_value("stabilizer.controller", 2)  # switch back to mellinger
         self.drone.platform.send_arming_request(True)
         # Fly back to the start position
-        pos = self._ros_connector.pos[self.drone_name]
-        vel = self._ros_connector.vel[self.drone_name]
+        pos = self._ros_connector.est_pos[self.drone_name]
+        vel = self._ros_connector.est_vel[self.drone_name]
         RETURN_HEIGHT = 1.75  # m
         BREAKING_DISTANCE = 0.5  # m
         BREAKING_DURATION = 2.0  # s

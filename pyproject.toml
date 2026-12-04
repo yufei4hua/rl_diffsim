@@ -40,7 +40,7 @@ gpu = ["jax[cuda12]"]
 # option[deploy]: deploy to real drones
 deploy = [
     "cfclient",
-    "drone-estimators",
+    "drone-estimators >= 0.1.0",
 ]
 # option[rl]: train rl policy
 rl = [

@@ -188,6 +188,11 @@ def load_track_into_sim(
         obstacle = frame.attach_body(obstacle_body, "", f":{i}")
         obstacle.pos = obstacles["pos"][i]
         obstacle.mocap = True
+    # Mocap bodies are their own weld group since MuJoCo 3.12, so MJX would also pair gates, obstacles
+    # and the floor with each other. Static objects only need to collide with the drones.
+    for geom in sim.spec.geoms:
+        if geom.parent.name == "world" or geom.parent.name.startswith(("gate", "obstacle")):
+            geom.contype = 0
 
     sim.build_mjx()  # Python call by object reference
 

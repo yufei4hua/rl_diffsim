@@ -58,7 +58,7 @@ class Args:
     """the entity (team) of wandb's project"""
 
     # Algorithm specific arguments
-    total_timesteps: int = 5_000_000
+    total_timesteps: int = 15_000_000
     """total timesteps of the experiments"""
     num_envs: int = 1024
     """the number of parallel game environments"""
@@ -84,7 +84,7 @@ class Args:
     """the surrogate clipping coefficient"""
     clip_vloss: bool = True
     """Toggles whether or not to use a clipped loss for the value function, as per the paper."""
-    ent_coef: float = 0.08
+    ent_coef: float = 0.012
     """coefficient of the entropy"""
     vf_coef: float = 0.7
     """coefficient of the value function"""
@@ -103,17 +103,17 @@ class Args:
 
     # Wrapper settings
     min_vel: float = 0.4
-    max_vel: float = 4.0
+    max_vel: float = 4.342
     cont_floor_safe_dist: float = 0.05
-    cont_gate_safe_dist: float = 0.14
-    cont_obst_safe_dist: float = 0.24
+    cont_gate_safe_dist: float = 0.127
+    cont_obst_safe_dist: float = 0.279
     gate_size: float = 0.6
     gate_pos_coef: float = 0.0
-    gate_vel_coef: float = 4.4
+    gate_vel_coef: float = 4.74
     gate_pass_coef: float = 10.0
     gate_pass_pos_coef: float = 0.0
     gate_pass_vel_coef: float = 0.0
-    contact_coef: float = 14.0
+    contact_coef: float = 14.799
     act_coefs: tuple = (0.16, 0.16, 0.0, 0.06)
     d_act_coefs: tuple = (1.0, 1.0, 0.0, 0.8)
     """reward coefficients for training"""

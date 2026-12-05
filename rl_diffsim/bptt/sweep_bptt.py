@@ -75,6 +75,6 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         sweep_id = sys.argv[1]
     else:
-        sweep_id = wandb.sweep(sweep=sweep_configuration, project=project, entity="lsy-tum")
+        sweep_id = wandb.sweep(sweep=sweep_configuration, project=project, entity=Args().wandb_entity)
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
-    wandb.agent(sweep_id, function=train, count=count, project=project, entity="lsy-tum")
+    wandb.agent(sweep_id, function=train, count=count, project=project, entity=Args().wandb_entity)

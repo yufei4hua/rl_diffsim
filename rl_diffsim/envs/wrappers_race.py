@@ -92,6 +92,7 @@ class RaceWrapper(Wrapper):
         cont_obst_safe_dist: float = 0.1,
         contact_coef: float | tuple[float, float] = 0.0,
         gate_size: float | tuple[float, float] = 0.45,
+        contact_termination_start: float | None = None,
         total_timesteps: int = 0,
     ) -> "RaceWrapper":
         """Create a RaceWrapper around `base`.
@@ -315,6 +316,11 @@ class RaceWrapper(Wrapper):
             # scheduled gate_size
             g_size = _schedule_coef(gate_size, progress_coef)
             base_env = base_env.replace(race_data=base_env.race_data.replace(gate_size=g_size))
+            if contact_termination_start is not None:
+                # Terminate on drone contacts once training progress reaches contact_termination_start
+                contacts = base_env.mjx_data._impl.contact.dist < 0
+                contacts = jp.any(contacts & base_env.race_data.contact_masks[:, 0], axis=-1)
+                terminated = terminated | (contacts & (progress_coef >= contact_termination_start))
 
             env = env.replace(base=base_env, progress_coef=progress_coef)
             return env, (obs, reward, terminated, truncated, info)

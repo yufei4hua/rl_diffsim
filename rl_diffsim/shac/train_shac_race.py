@@ -566,7 +566,6 @@ def train_shac(
         params = {"actor": agent.actor_states.params, "critic": agent.critic_states.params}
         save_checkpoint(model_path, params, args, envs)
         print(f"model saved to {model_path}")
-        # DEBUG(tuning): one checkpoint per seed, {stem}_seed{i}.ckpt
         for seed_idx in range(1, args.num_seeds):
             seed_agent = jax.tree.map(lambda x: x[seed_idx], seed_agents)
             params = {"actor": seed_agent.actor_states.params, "critic": seed_agent.critic_states.params}
@@ -653,18 +652,6 @@ def evaluate_shac(args: Args, n_eval: int, model_path: Path, render: bool, plot:
             f"Collision cost: {episode_reward:.2f}, Gates passed: {np.max(gates_passed)},",
             f"Lap time: {steps / config.env.freq:.2f} s",
         )
-        # DEBUG(tuning): how and where the episode ended
-        raw = eval_env.unwrapped
-        contact = raw.mjx_data._impl.contact
-        hit = np.asarray(contact.dist[0] < 0) & np.asarray(raw.race_data.contact_masks[0, 0])
-        names = {
-            raw.sim.mj_model.body(int(raw.sim.mj_model.geom_bodyid[g])).name
-            for g in np.concatenate([np.asarray(contact.geom1[0])[hit], np.asarray(contact.geom2[0])[hit]])
-        }
-        names.discard("0:drone")
-        pos, vel = np.asarray(raw.data.states.pos[0, 0]), np.asarray(raw.data.states.vel[0, 0])
-        end = "lap" if success_mask[episode] else "timeout" if bool(truncated) else f"crash {sorted(names)}"
-        print(f"  end: {end}, pos {np.round(pos, 2)}, speed {np.linalg.norm(vel):.2f} m/s")
         fig = (
             eval_env.plot_eval(save_path=Path(model_path).parent / f"{args.exp_name}_eval_plot.png")
             if plot
